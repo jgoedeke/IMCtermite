@@ -476,6 +476,39 @@ class TestTSASupport:
         assert imc2_channel["textdata"] == imc3_channel["textdata"] == ["hello", "0123456789"]
         assert_exact_allclose(imc2_channel["xdata"], imc3_channel["xdata"])
 
+    def test_tsa_payload_without_sample_boundary_has_no_events(self, tmp_path):
+        # Synch_Next of the first cluster points at the end of the payload: every
+        # byte belongs to a sample that started before the recording window.
+        stale = bytes(range(12))
+        payload = struct.pack("<HH", 0, 4 + len(stale)) + stale
+        block = TestChannelStateRegression._block
+        raw = block("CF", "1", version=2) + block("CK", "1,1")
+        raw += block("CG", "1,1,1")
+        raw += block("CD", "1,1,0,,0,0,0,0,0", version=2)
+        raw += block("NT", "1,1,2020,0,0,0")
+        raw += block("CC", "1,1")
+        raw += block("CP", "1,6,10,48,0,0,1,0")
+        raw += block("Cb", f"1,0,1,1,0,{len(payload)},0,{len(payload)},1,0,0,")
+        raw += block("CR", "1,0.0000125,0,1,1,s")
+        raw += block("CN", "0,0,0,2,Rx,0,")
+        raw += block("CS", b"1," + payload)
+        sample = tmp_path / "tsa_without_sample_boundary.dat"
+        sample.write_bytes(raw)
+
+        imc = ImcTermite(sample)
+        channel = imc.get_channels(include_data=True)[0]
+
+        assert channel["channel_type"] == "event"
+        assert channel["textdata"] == []
+        assert imc.get_channel_length(channel["uuid"]) == 0
+        assert imc.get_channel_events(channel["uuid"])["texts"] == []
+
+        invalid = tmp_path / "tsa_boundary_past_end.dat"
+        invalid.write_bytes(raw.replace(block("CS", b"1," + payload),
+                                        block("CS", b"1," + struct.pack("<HH", 0, len(payload) + 4) + stale)))
+        with pytest.raises(RuntimeError, match="initial sample offset exceeds"):
+            ImcTermite(invalid)
+
     @pytest.mark.parametrize(
         "sample_name,expected_name,expected_length,expected_x_first,expected_text_first,expected_x_last,expected_text_last",
         [
@@ -813,6 +846,32 @@ class TestChannelStateRegression:
         sample, expected_error = imc2_invalid_packed_buffer
         with pytest.raises(RuntimeError, match=expected_error):
             ImcTermite(sample)
+
+    def test_empty_interleaved_component_buffer_has_no_samples(self, tmp_path):
+        # Recorders write empty channels with the interleaved value/timestamp packaging intact.
+        raw = self._block("CF", "1", version=2) + self._block("CK", "1,1")
+        raw += self._block("CG", "2,2,2")
+        raw += self._block("CD", "1,1,1,s,0,0,0,0,2", version=2)
+        raw += self._block("NT", "1,1,2020,0,0,0")
+        raw += self._block("CC", "1,1")
+        raw += self._block("CP", "1,2,4,16,0,6,1,6")
+        raw += self._block("CR", "1,0.0625,0,1,1,V")
+        raw += self._block("CN", "0,0,0,6,Signal,0,")
+        raw += self._block("CC", "2,1")
+        raw += self._block("CP", "1,6,13,48,0,0,1,2")
+        raw += self._block("CR", "1,0.0000125,0,1,1,s")
+        raw += self._block("Cb", "1,0,1,1,0,0,0,0,1,0,0,")
+        raw += self._block("CS", b"1,")
+        sample = tmp_path / "empty_interleaved.dat"
+        sample.write_bytes(raw)
+
+        parser = ImcTermite(sample)
+        channel = parser.get_channels(include_data=True)[0]
+
+        assert parser.get_channel_length(channel["uuid"]) == 0
+        assert channel["xdata"] == []
+        assert channel["ydata"] == []
+        assert list(parser.iter_channel_numpy(channel["uuid"])) == []
 
     @staticmethod
     def _block(key: str, payload, version: int = 1) -> bytes:
