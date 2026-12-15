@@ -881,6 +881,7 @@ namespace imc
     std::string name_, comment_;
     std::string origin_, origin_comment_, text_;
     std::vector<property_metadata> properties_;
+    bool has_trigger_time_ = true;
     std::chrono::system_clock::time_point trigger_time_, absolute_trigger_time_;
     double trigger_time_frac_secs_;
     std::string language_code_, codepage_;
@@ -1024,6 +1025,7 @@ namespace imc
         // comp_group1 contains y-data, x-data is based on xstepwidth_, xstart_ and the length of y-data
         component_group comp_group1(chnenv_.compenv1_, blocks_, buffer_);
         dimension_ = 1;
+        has_trigger_time_ = !chnenv_.compenv1_.NTuuid_.empty();
 
         if (!comp_group1.has_cd_)
         {
@@ -1091,6 +1093,7 @@ namespace imc
         component_group comp_group1(chnenv_.compenv1_, blocks_, buffer_);
         component_group comp_group2(chnenv_.compenv2_, blocks_, buffer_);
         dimension_ = 2;
+        has_trigger_time_ = !chnenv_.compenv2_.NTuuid_.empty();
 
         xbuffer_offset_ = comp_group2.Cb_.offset_buffer_;
         xbuffer_size_ = comp_group2.Cb_.number_bytes_;
@@ -1251,6 +1254,7 @@ namespace imc
       result.group_index = group_index_;
       result.has_group = group_index_ != static_cast<unsigned long int>(-1);
       result.trigger_time = seconds_since_1980(trigger_time_) + trigger_time_frac_secs_;
+      result.has_trigger_time = has_trigger_time_;
       result.absolute_trigger_time = seconds_since_1980(absolute_trigger_time_) + trigger_time_frac_secs_;
       result.x_step_width = xstepwidth_;
       result.x_offset = xstart_;
@@ -1999,6 +2003,14 @@ namespace imc
     }
 
     // get info string
+    std::string format_trigger_time(std::time_t value) const
+    {
+      if ( !has_trigger_time_ ) return {};
+      std::ostringstream result;
+      result << std::put_time(std::gmtime(&value), "%FT%T");
+      return result.str();
+    }
+
     std::string get_info(int width = 20)
     {
       // prepare printable trigger-time
@@ -2012,8 +2024,8 @@ namespace imc
         <<std::setw(width)<<std::left<<"origin:"<<origin_<<"\n"
         <<std::setw(width)<<std::left<<"origin-comment:"<<origin_comment_<<"\n"
         <<std::setw(width)<<std::left<<"description:"<<text_<<"\n"
-        <<std::setw(width)<<std::left<<"trigger-time-nt:"<<std::put_time(std::gmtime(&tt),"%FT%T")<<"\n"
-        <<std::setw(width)<<std::left<<"trigger-time:"<<std::put_time(std::gmtime(&att),"%FT%T")<<"\n"
+        <<std::setw(width)<<std::left<<"trigger-time-nt:"<<format_trigger_time(tt)<<"\n"
+        <<std::setw(width)<<std::left<<"trigger-time:"<<format_trigger_time(att)<<"\n"
         <<std::setw(width)<<std::left<<"language-code:"<<language_code_<<"\n"
         <<std::setw(width)<<std::left<<"codepage:"<<codepage_<<"\n"
         <<std::setw(width)<<std::left<<"yname:"<<yname_<<"\n"
@@ -2054,8 +2066,8 @@ namespace imc
               <<"\",\"origin\":\""<<imc::escape_json_string(origin_)
               <<"\",\"origin-comment\":\""<<imc::escape_json_string(origin_comment_)
               <<"\",\"description\":\""<<imc::escape_json_string(text_)
-             <<"\",\"trigger-time-nt\":\""<<std::put_time(std::gmtime(&tt),"%FT%T")
-             <<"\",\"trigger-time\":\""<<std::put_time(std::gmtime(&att),"%FT%T")
+             <<"\",\"trigger-time-nt\":\""<<format_trigger_time(tt)
+             <<"\",\"trigger-time\":\""<<format_trigger_time(att)
               <<"\",\"language-code\":\""<<imc::escape_json_string(language_code_)
               <<"\",\"codepage\":\""<<imc::escape_json_string(codepage_)
               <<"\",\"yname\":\""<<imc::escape_json_string(yname_)

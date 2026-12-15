@@ -77,7 +77,11 @@ class TextObjectMetadata:
 
 @dataclass(frozen=True, slots=True)
 class ChannelMetadata:
-    """Format-neutral channel metadata without sample payloads."""
+    """Format-neutral channel metadata without sample payloads.
+
+    Trigger times are None when no channel trigger is recorded. Individual
+    numeric events can still have absolute timestamps in get_channel_events().
+    """
 
     schema_version: int
     uuid: str
@@ -104,8 +108,8 @@ class ChannelMetadata:
     sample_count: int
     group_index: int
     has_group: bool
-    trigger_time: float
-    absolute_trigger_time: float
+    trigger_time: float | None
+    absolute_trigger_time: float | None
     x_step_width: float
     x_offset: float
     x_factor: float

@@ -814,6 +814,30 @@ class TestChannelStateRegression:
         with pytest.raises(RuntimeError, match=expected_error):
             ImcTermite(sample)
 
+    def test_missing_channel_trigger_preserves_event_timestamps(self, tmp_path):
+        raw = self._block("CF", "1", version=2) + self._block("CK", "1,1")
+        raw += self._block("CG", "1,1,1")
+        raw += self._block("CD", "0.5,1,1,s,0,0,0")
+        raw += self._block("CC", "1,2")
+        raw += self._block("CP", "1,2,4,16,0,0,1,0")
+        raw += self._block("Cb", "1,0,1,1,0,4,0,4,1,0,0,")
+        raw += self._block("Cv", "1,0,1,0,2,1,2,0,0")
+        raw += self._block("CN", "0,0,0,6,Signal,0,")
+        raw += self._block("CS", b"1," + struct.pack("<2h", 1, 2))
+        events = b"".join(struct.pack("<IId7d", i, 1, t, *([0.0] * 7))
+                          for i, t in enumerate([120.5, 245.25]))
+        raw += self._block("CV", b"1,2," + events)
+        sample = tmp_path / "missing_trigger_time.dat"
+        sample.write_bytes(raw)
+
+        parser = ImcTermite(sample)
+        metadata = parser.get_channels_metadata()[0]
+        assert metadata.trigger_time is None
+        assert metadata.absolute_trigger_time is None
+        assert parser.get_channels(False)[0]["trigger-time"] == ""
+        events = parser.get_channel_events(metadata.uuid)["events"]
+        assert [event["timestamp"] for event in events] == [120.5, 245.25]
+
     @staticmethod
     def _block(key: str, payload, version: int = 1) -> bytes:
         if isinstance(payload, str):

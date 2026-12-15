@@ -58,6 +58,7 @@ cdef extern from "imc_raw.hpp" namespace "imc":
     unsigned long long sample_count
     unsigned long long group_index
     bool has_group
+    bool has_trigger_time
     double trigger_time
     double absolute_trigger_time
     double x_step_width
