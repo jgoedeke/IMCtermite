@@ -471,7 +471,7 @@ namespace imc
         return imc3_dataset_.get_channel(uuid).is_event_channel();
       }
 
-      return imc2_dataset_.get_channel(uuid).is_event_channel();
+      return imc2_dataset_.get_channel_ref(uuid).is_event_channel();
     }
 
     // read a chunk of channel data
@@ -505,7 +505,7 @@ namespace imc
         );
       }
 
-      imc::channel channel = imc2_dataset_.get_channel(uuid);
+      imc::channel& channel = imc2_dataset_.get_channel_ref(uuid);
       if ( !channel.is_event_channel() )
       {
         throw std::runtime_error("channel is numeric; use read_channel_chunk() instead");
@@ -541,7 +541,7 @@ namespace imc
         );
       }
 
-      imc::channel channel = imc2_dataset_.get_channel(uuid);
+      imc::channel& channel = imc2_dataset_.get_channel_ref(uuid);
       if ( !channel.is_event_channel() )
       {
         throw std::runtime_error("channel is numeric; use read_channel_chunk() instead");

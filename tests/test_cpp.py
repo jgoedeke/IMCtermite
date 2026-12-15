@@ -44,9 +44,18 @@ CPP_PROBE_SOURCE = textwrap.dedent(
     #include <iostream>
     #include <string>
     #include <type_traits>
+    #include <utility>
     #include <vector>
 
     #include "imc_raw.hpp"
+
+    static_assert(
+        std::is_same_v<
+            decltype(std::declval<imc::imc2::dataset&>().get_channel_ref(std::declval<const std::string&>())),
+            imc::channel&
+        >,
+        "IMC2 event reads must access channels by reference"
+    );
 
     template <typename T>
     void print_array(const std::vector<unsigned char>& bytes)
