@@ -541,6 +541,15 @@ namespace imc
         throw std::runtime_error(std::string("channel does not exist:") + uuid);
       }
 
+      imc::channel& get_channel_ref(const std::string& uuid)
+      {
+        if ( channels_.count(uuid) )
+        {
+          return channels_.at(uuid);
+        }
+        throw std::runtime_error(std::string("channel does not exist:") + uuid);
+      }
+
       imc::channel_metadata get_channel_metadata(const std::string& uuid) const
       {
         if ( channels_.count(uuid) )
