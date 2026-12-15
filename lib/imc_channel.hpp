@@ -371,7 +371,7 @@ namespace imc
 
     if ( initial_logical_skip > 0 )
     {
-      if ( initial_logical_skip >= index.logical_stream.size() )
+      if ( initial_logical_skip > index.logical_stream.size() )
       {
         throw std::runtime_error("invalid TSA payload: initial sample offset exceeds logical stream");
       }
@@ -1153,7 +1153,7 @@ namespace imc
                                            unsigned long int& size)
     {
       if ( packaging.bytes_ <= 0 || packaging.bytes_ > 8 || packaging.number_subsequent_samples_ == 0
-        || packaging.offset_ > size )
+        || (packaging.offset_ > size && (size != 0 || packaging.distance_bytes_ == 0)) )
       {
         throw std::runtime_error("invalid IMC2 component packaging");
       }
@@ -1175,6 +1175,7 @@ namespace imc
         throw std::runtime_error("invalid IMC2 component packaging: packet size overflow");
       }
       const unsigned long int stride = group_bytes + packaging.distance_bytes_;
+      if ( size == 0 ) return; // No packet in which to apply the component offset.
       if ( size % stride != 0 )
       {
         throw std::runtime_error("invalid IMC2 packed buffer: storage must contain a whole number of packets");
