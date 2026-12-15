@@ -403,14 +403,14 @@ class TestIMC3Support:
         source = source_path.read_bytes()
         reference = ImcTermite(source_path)
         uuid = reference.get_channels_metadata()[0].uuid
-        expected = reference.get_channel_data(uuid)["y"]
-        y_raw = reference.get_channel_data(uuid, include_x=False, mode="raw")["y"]
+        expected = np.tile(reference.get_channel_data(uuid)["y"], 4)
+        y_raw = np.tile(reference.get_channel_data(uuid, include_x=False, mode="raw")["y"], 4)
 
         raw_begin = source.index(b"|RN1") + 4
         raw_end = source.index(b"|RE1")
         descriptor_begin = source.index(b"|CC1")
         descriptor_end = len(source) - 32
-        reduction = 64
+        reduction = 1024
         envelope = np.array(
             [(block.min(), block.max()) for block in np.array_split(y_raw, range(reduction, len(y_raw), reduction))],
             dtype=y_raw.dtype,
@@ -420,8 +420,8 @@ class TestIMC3Support:
             descriptor = bytearray(source[descriptor_begin:descriptor_end])
             struct.pack_into("<I", descriptor, 4, index)
             trigger = descriptor.index(b"|CH1")
-            struct.pack_into("<I", descriptor, trigger + 4, reduction)
-            struct.pack_into("<Q", descriptor, trigger + 32, envelope_bytes)
+            struct.pack_into("<I", descriptor, trigger + 4, reduction if envelope_bytes else 0)
+            struct.pack_into("<QQQ", descriptor, trigger + 16, y_raw.nbytes, y_raw.nbytes, envelope_bytes)
             descriptor[trigger + 40:trigger + 40] = previous_samples
             return bytes(descriptor).replace(b"VehicleSpeed_HS", name)
 
@@ -459,9 +459,10 @@ class TestIMC3Support:
 
         invalid = bytearray(sample.read_bytes())
         struct.pack_into("<I", invalid, invalid.index(b"|CH1", len(raw)) + 4, 0)
-        sample.write_bytes(invalid)
+        invalid_sample = tmp_path / "imc3_envelopes_invalid.dat"
+        invalid_sample.write_bytes(invalid)
         with pytest.raises(RuntimeError, match="envelope bytes require a reduction factor"):
-            ImcTermite(sample)
+            ImcTermite(invalid_sample)
 
     def test_imc3_rejects_compressed_files(self, tmp_path):
         sample = tmp_path / "compressed_imc3.dat"
