@@ -347,6 +347,57 @@ class TestIMC3Support:
         assert channel["xdata"][0] != channel["xdata"][1]
         assert channel["ydata"][0] != channel["ydata"][1]
 
+    def test_imc3_previous_samples_key_reuses_earlier_component(self, tmp_path):
+        source_path = require_sample(IMC3_DIR / "imc3_xy_dataset.dat")
+        source = source_path.read_bytes()
+        reference = ImcTermite(source_path)
+        uuid = reference.get_channels_metadata()[0].uuid
+        expected = reference.get_channel_data(uuid)
+        y_raw = reference.get_channel_data(uuid, include_x=False, mode="raw")["y"]
+
+        raw_begin = source.index(b"|RN1") + 4
+        raw_end = source.index(b"|RE1")
+        descriptor_begin = source.index(b"|CC1")
+        descriptor_end = len(source) - 32
+        y_bytes, x_bytes = source[raw_begin:raw_begin + y_raw.nbytes], source[raw_begin + y_raw.nbytes:raw_end]
+        reversed_y = y_raw[::-1].tobytes()
+
+        second = bytearray(source[descriptor_begin:descriptor_end])
+        second[4:8] = struct.pack("<I", 2)
+        trigger = second.index(b"|CH1") + 40
+        second[trigger:trigger] = b"|Cq1" + struct.pack("<IIHH", 0, int(uuid), 0, 1)
+        second = second.replace(b"circle", b"mirror")
+
+        metadata = bytearray(source[raw_end:descriptor_end])
+        counts = metadata.index(b"|CA1")
+        struct.pack_into("<II", metadata, counts + 8, 2, 2)
+        raw = source[:raw_begin] + y_bytes + x_bytes + reversed_y
+        footer = bytearray(source[descriptor_end:])
+        footer[8:16] = struct.pack("<Q", len(raw))
+        sample = tmp_path / "imc3_previous_samples.dat"
+        sample.write_bytes(raw + metadata + second + footer)
+
+        parser = ImcTermite(sample)
+        first, mirrored = parser.get_channels_metadata()
+        data = parser.get_channel_data(mirrored.uuid)
+
+        assert mirrored.name == "mirror"
+        assert mirrored.sample_count == first.sample_count == len(expected["y"])
+        assert_exact_allclose(data["x"], expected["x"])
+        assert_exact_allclose(data["y"], expected["y"][::-1])
+        assert_exact_allclose(parser.get_channel_data(first.uuid)["y"], expected["y"])
+
+        third = bytearray(second)
+        struct.pack_into("<I", third, 4, 3)
+        struct.pack_into("<I", third, third.index(b"|Cq1") + 8, 2)
+        struct.pack_into("<II", metadata, counts + 8, 3, 3)
+        raw += reversed_y
+        struct.pack_into("<Q", footer, 8, len(raw))
+        invalid = tmp_path / "chained_reference.dat"
+        invalid.write_bytes(raw + metadata + second + third + footer)
+        with pytest.raises(RuntimeError, match="itself shared"):
+            ImcTermite(invalid)
+
     def test_imc3_rejects_compressed_files(self, tmp_path):
         sample = tmp_path / "compressed_imc3.dat"
         sample.write_bytes(
@@ -872,6 +923,30 @@ class TestChannelStateRegression:
         assert channel["xdata"] == []
         assert channel["ydata"] == []
         assert list(parser.iter_channel_numpy(channel["uuid"])) == []
+
+    def test_missing_channel_trigger_preserves_event_timestamps(self, tmp_path):
+        raw = self._block("CF", "1", version=2) + self._block("CK", "1,1")
+        raw += self._block("CG", "1,1,1")
+        raw += self._block("CD", "0.5,1,1,s,0,0,0")
+        raw += self._block("CC", "1,2")
+        raw += self._block("CP", "1,2,4,16,0,0,1,0")
+        raw += self._block("Cb", "1,0,1,1,0,4,0,4,1,0,0,")
+        raw += self._block("Cv", "1,0,1,0,2,1,2,0,0")
+        raw += self._block("CN", "0,0,0,6,Signal,0,")
+        raw += self._block("CS", b"1," + struct.pack("<2h", 1, 2))
+        events = b"".join(struct.pack("<IId7d", i, 1, t, *([0.0] * 7))
+                          for i, t in enumerate([120.5, 245.25]))
+        raw += self._block("CV", b"1,2," + events)
+        sample = tmp_path / "missing_trigger_time.dat"
+        sample.write_bytes(raw)
+
+        parser = ImcTermite(sample)
+        metadata = parser.get_channels_metadata()[0]
+        assert metadata.trigger_time is None
+        assert metadata.absolute_trigger_time is None
+        assert parser.get_channels(False)[0]["trigger-time"] == ""
+        events = parser.get_channel_events(metadata.uuid)["events"]
+        assert [event["timestamp"] for event in events] == [120.5, 245.25]
 
     @staticmethod
     def _block(key: str, payload, version: int = 1) -> bytes:

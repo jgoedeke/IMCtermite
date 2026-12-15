@@ -90,6 +90,7 @@ namespace imc
     double y_factor = 1.0;
     double y_offset = 0.0;
     std::vector<property_metadata> properties;
+    bool has_trigger_time = true;
 
     int kind_code() const
     {
