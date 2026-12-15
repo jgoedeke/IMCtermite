@@ -854,6 +854,39 @@ class TestTSASupport:
         assert events[0]["xstepwidth"] == 1.0
         assert_exact_allclose(events[0]["x"], np.array([0.0]))
 
+    def test_imc2_numeric_event_preserves_trailing_zero_sample_event(self, tmp_path):
+        source = require_sample(EVENTS_DIR / "imc2_event_numeric_single_minimal.dat")
+        data = bytearray(source.read_bytes())
+
+        cv_metadata = b"|Cv,1,17,1,0,1,0,1,1,0,0,0;"
+        assert data.count(cv_metadata) == 1
+        data = data.replace(cv_metadata, b"|Cv,1,17,1,0,1,0,2,1,0,0,0;", 1)
+
+        event_list = b"|CV,1,76,1,1,"
+        event_list_start = data.index(event_list)
+        payload_start = event_list_start + len(event_list)
+        payload_end = data.index(b";", payload_start)
+        first_event = bytes(data[payload_start:payload_end])
+        assert len(first_event) == 72
+
+        empty_event = bytearray(first_event)
+        struct.pack_into("<II", empty_event, 0, 1, 0)
+        data[event_list_start:payload_end + 1] = (
+            b"|CV,1,148,1,2," + first_event + empty_event + b";"
+        )
+
+        sample = tmp_path / "imc2_trailing_empty_event.dat"
+        sample.write_bytes(data)
+        imc = ImcTermite(sample)
+        channel = imc.get_channels(include_data=False)[0]
+        events = imc.get_channel_events(channel["uuid"])["events"]
+
+        assert channel["channel_type"] == "event"
+        assert len(events) == imc.get_channel_length(channel["uuid"]) == 2
+        assert len(events[0]["y"]) == 1
+        assert len(events[1]["x"]) == len(events[1]["y"]) == 0
+        assert events[1]["timestamp"] == events[0]["timestamp"]
+
     @pytest.mark.parametrize("sample_name,expected_groups,expected_event_counts", MULTI_CHANNEL_NUMERIC_EVENT_SAMPLES)
     def test_imc_multiple_numeric_event_channels_stay_separate(self, sample_name, expected_groups, expected_event_counts):
         sample = require_sample(EVENTS_DIR / sample_name)
