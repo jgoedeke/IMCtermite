@@ -55,6 +55,7 @@ namespace imc
     constexpr uint32_t key_ch1 = make_key('|','C','H','1');
     constexpr uint32_t key_ch2 = make_key('|','C','H','2');
     constexpr uint32_t key_cw1 = make_key('|','C','w','1');
+    constexpr uint32_t key_cq1 = make_key('|','C','q','1');
     constexpr uint32_t key_cz1 = make_key('|','C','Z','1');
     constexpr uint32_t key_cn1 = make_key('|','C','N','1');
     constexpr uint32_t key_cj1 = make_key('|','C','J','1');
@@ -312,6 +313,7 @@ namespace imc
       unsigned long int ybuffer_offset_ = 0;
       unsigned long int xbuffer_size_ = 0;
       unsigned long int ybuffer_size_ = 0;
+      bool shared_samples_[2] = {};
       imc::numtype xdatatp_ = imc::numtype::unsigned_byte;
       imc::numtype ydatatp_ = imc::numtype::unsigned_byte;
       double xfactor_ = 1.0;
@@ -1431,6 +1433,32 @@ namespace imc
         return comp;
       }
 
+      unsigned long int shared_component_offset(uint32_t index_channel, uint16_t component_index,
+                                                imc::numtype numeric_type, unsigned long int component_size) const
+      {
+        auto source = channels_.find(std::to_string(index_channel));
+        if ( source == channels_.end() )
+        {
+          throw std::runtime_error("invalid IMC3 previous-samples reference: unknown channel");
+        }
+        const channel& reference = source->second;
+        if ( component_index > 1 || (component_index == 1 && reference.dimension_ != 2) )
+        {
+          throw std::runtime_error("invalid IMC3 previous-samples reference: unknown component");
+        }
+        const bool is_x_component = component_index == 1;
+        if ( reference.shared_samples_[component_index] )
+        {
+          throw std::runtime_error("invalid IMC3 previous-samples reference: component is itself shared");
+        }
+        if ( (is_x_component ? reference.xdatatp_ : reference.ydatatp_) != numeric_type
+          || (is_x_component ? reference.xbuffer_size_ : reference.ybuffer_size_) != component_size )
+        {
+          throw std::runtime_error("invalid IMC3 previous-samples reference: component layout mismatch");
+        }
+        return is_x_component ? reference.xbuffer_offset_ : reference.ybuffer_offset_;
+      }
+
       channel parse_channel_descriptor(const unsigned char* data, size_t size, size_t& offset,
                                        bool expect_contiguous_chunk, unsigned long int* current_raw_offset)
       {
@@ -1495,6 +1523,33 @@ namespace imc
           {
             throw std::runtime_error("unsupported IMC3 raw-data layout: envelopes and multi-event chunks are not implemented");
           }
+        }
+
+        // |Cq1: components whose samples are stored once with an earlier channel
+        uint32_t shared_channel[2] = {0, 0};
+        uint16_t shared_component[2] = {0, 0};
+        if ( expect_contiguous_chunk && peek_u32(data, size, offset, "optional Cq1 key") == key_cq1 )
+        {
+          (void)read_u32(data, size, offset, "Cq1 key");
+          shared_channel[0] = read_u32(data, size, offset, "Cq1 first channel reference");
+          shared_channel[1] = read_u32(data, size, offset, "Cq1 second channel reference");
+          shared_component[0] = read_u16(data, size, offset, "Cq1 first component");
+          shared_component[1] = read_u16(data, size, offset, "Cq1 second component");
+          if ( chunk_bytes == 0 || (!shared_channel[0] && shared_component[0])
+            || (!shared_channel[1] && shared_component[1]) )
+          {
+            throw std::runtime_error("invalid IMC3 previous-samples layout");
+          }
+        }
+        const bool has_shared_samples = shared_channel[0] != 0 || shared_channel[1] != 0;
+        if ( has_shared_samples
+          && (is_numeric_event || y_component.numeric_type_ == imc::numtype::timestamp_ascii) )
+        {
+          throw std::runtime_error("unsupported IMC3 previous-samples layout: event channels are not implemented");
+        }
+        if ( shared_channel[1] != 0 && !has_second_component )
+        {
+          throw std::runtime_error("invalid IMC3 previous-samples reference: channel has no second component");
         }
 
         uint32_t numeric_event_expected_count = 0;
@@ -1661,6 +1716,36 @@ namespace imc
           }
 
           unsigned long int consumed_raw_bytes = static_cast<unsigned long int>(chunk_bytes);
+          if ( has_shared_samples )
+          {
+            chn.shared_samples_[0] = shared_channel[0] != 0;
+            chn.shared_samples_[1] = shared_channel[1] != 0;
+            unsigned long int owned_offset = channel_raw_offset;
+            if ( shared_channel[0] != 0 )
+            {
+              chn.ybuffer_offset_ = shared_component_offset(shared_channel[0], shared_component[0],
+                                                            chn.ydatatp_, chn.ybuffer_size_);
+            }
+            else
+            {
+              chn.ybuffer_offset_ = owned_offset;
+              owned_offset += chn.ybuffer_size_;
+            }
+            if ( has_second_component )
+            {
+              if ( shared_channel[1] != 0 )
+              {
+                chn.xbuffer_offset_ = shared_component_offset(shared_channel[1], shared_component[1],
+                                                              chn.xdatatp_, chn.xbuffer_size_);
+              }
+              else
+              {
+                chn.xbuffer_offset_ = owned_offset;
+                owned_offset += chn.xbuffer_size_;
+              }
+            }
+            consumed_raw_bytes = owned_offset - channel_raw_offset;
+          }
           (void)try_load_inline_numeric_event_descriptors(
             data,
             chn,

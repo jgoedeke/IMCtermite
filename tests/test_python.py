@@ -347,6 +347,57 @@ class TestIMC3Support:
         assert channel["xdata"][0] != channel["xdata"][1]
         assert channel["ydata"][0] != channel["ydata"][1]
 
+    def test_imc3_previous_samples_key_reuses_earlier_component(self, tmp_path):
+        source_path = require_sample(IMC3_DIR / "imc3_xy_dataset.dat")
+        source = source_path.read_bytes()
+        reference = ImcTermite(source_path)
+        uuid = reference.get_channels_metadata()[0].uuid
+        expected = reference.get_channel_data(uuid)
+        y_raw = reference.get_channel_data(uuid, include_x=False, mode="raw")["y"]
+
+        raw_begin = source.index(b"|RN1") + 4
+        raw_end = source.index(b"|RE1")
+        descriptor_begin = source.index(b"|CC1")
+        descriptor_end = len(source) - 32
+        y_bytes, x_bytes = source[raw_begin:raw_begin + y_raw.nbytes], source[raw_begin + y_raw.nbytes:raw_end]
+        reversed_y = y_raw[::-1].tobytes()
+
+        second = bytearray(source[descriptor_begin:descriptor_end])
+        second[4:8] = struct.pack("<I", 2)
+        trigger = second.index(b"|CH1") + 40
+        second[trigger:trigger] = b"|Cq1" + struct.pack("<IIHH", 0, int(uuid), 0, 1)
+        second = second.replace(b"circle", b"mirror")
+
+        metadata = bytearray(source[raw_end:descriptor_end])
+        counts = metadata.index(b"|CA1")
+        struct.pack_into("<II", metadata, counts + 8, 2, 2)
+        raw = source[:raw_begin] + y_bytes + x_bytes + reversed_y
+        footer = bytearray(source[descriptor_end:])
+        footer[8:16] = struct.pack("<Q", len(raw))
+        sample = tmp_path / "imc3_previous_samples.dat"
+        sample.write_bytes(raw + metadata + second + footer)
+
+        parser = ImcTermite(sample)
+        first, mirrored = parser.get_channels_metadata()
+        data = parser.get_channel_data(mirrored.uuid)
+
+        assert mirrored.name == "mirror"
+        assert mirrored.sample_count == first.sample_count == len(expected["y"])
+        assert_exact_allclose(data["x"], expected["x"])
+        assert_exact_allclose(data["y"], expected["y"][::-1])
+        assert_exact_allclose(parser.get_channel_data(first.uuid)["y"], expected["y"])
+
+        third = bytearray(second)
+        struct.pack_into("<I", third, 4, 3)
+        struct.pack_into("<I", third, third.index(b"|Cq1") + 8, 2)
+        struct.pack_into("<II", metadata, counts + 8, 3, 3)
+        raw += reversed_y
+        struct.pack_into("<Q", footer, 8, len(raw))
+        invalid = tmp_path / "chained_reference.dat"
+        invalid.write_bytes(raw + metadata + second + third + footer)
+        with pytest.raises(RuntimeError, match="itself shared"):
+            ImcTermite(invalid)
+
     def test_imc3_rejects_compressed_files(self, tmp_path):
         sample = tmp_path / "compressed_imc3.dat"
         sample.write_bytes(
