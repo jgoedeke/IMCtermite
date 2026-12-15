@@ -33,10 +33,12 @@ The current regression coverage includes these IMC3 shapes:
 - XY-style datasets
 - bundled files containing multiple channels
 - corresponding single-channel extracts of bundled datasets
+- offline files with min/max envelopes, which are skipped rather than exposed
 
 ## Current limitations
 
 - compressed IMC3 files are currently rejected
+- FAMOS single values (`|CV1`) and text arrays (`|CT1`) are parsed but not exposed
 - this page does not attempt to reproduce the full vendor-level binary layout
 
 ## Structure at a high level

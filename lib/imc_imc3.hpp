@@ -50,6 +50,8 @@ namespace imc
     constexpr uint32_t key_ca1 = make_key('|','C','A','1');
     constexpr uint32_t key_cg1 = make_key('|','C','G','1');
     constexpr uint32_t key_ct1 = make_key('|','C','t','1');
+    constexpr uint32_t key_CT1 = make_key('|','C','T','1');
+    constexpr uint32_t key_cv1 = make_key('|','C','V','1');
     constexpr uint32_t key_cc1 = make_key('|','C','C','1');
     constexpr uint32_t key_cm1 = make_key('|','C','M','1');
     constexpr uint32_t key_ch1 = make_key('|','C','H','1');
@@ -1270,6 +1272,37 @@ namespace imc
         text_objects_metadata_.push_back(std::move(text));
       }
 
+      // FAMOS text arrays and single values are not exposed, but their keys must be consumed.
+      void skip_text_array_key(const unsigned char* data, size_t size, size_t& offset)
+      {
+        (void)read_u32(data, size, offset, "CT1 key");
+        (void)read_u32(data, size, offset, "CT1 group index");
+        uint32_t count = read_u32(data, size, offset, "CT1 element count");
+        (void)read_string_u16(data, size, offset, "CT1 name");
+        (void)read_string_u16(data, size, offset, "CT1 comment");
+        for ( uint32_t i = 0; i < count; ++i )
+        {
+          (void)read_string_u32(data, size, offset, "CT1 element");
+        }
+      }
+
+      void skip_single_value_key(const unsigned char* data, size_t size, size_t& offset)
+      {
+        (void)read_u32(data, size, offset, "CV1 key");
+        (void)read_u32(data, size, offset, "CV1 group index");
+        (void)read_double(data, size, offset, "CV1 time");
+        (void)read_u64(data, size, offset, "CV1 value");
+        uint8_t numeric_format = read_u8(data, size, offset, "CV1 numeric format");
+        if ( numeric_format == 0 || numeric_format == 9 || numeric_format == 10
+          || numeric_format == 11 || numeric_format == 13 || numeric_format > 14 )
+        {
+          throw std::runtime_error("invalid IMC3 single value: unsupported numeric format");
+        }
+        (void)read_string_u16(data, size, offset, "CV1 name");
+        (void)read_string_u16(data, size, offset, "CV1 comment");
+        (void)read_string_u16(data, size, offset, "CV1 unit");
+      }
+
       bool normalize_local_numeric_event_descriptors(std::vector<imc::numeric_event_descriptor>& descriptors,
                                                      unsigned long int total_samples,
                                                      unsigned long int bytes_per_sample)
@@ -1506,6 +1539,7 @@ namespace imc
         uint32_t trigger_key = 0;
         double trigger_value = 0.0;
         uint64_t chunk_bytes = 0;
+        uint64_t envelope_bytes = 0;
         if ( expect_contiguous_chunk )
         {
           trigger_key = read_u32(data, size, offset, "CH key");
@@ -1517,11 +1551,25 @@ namespace imc
           trigger_value = read_double(data, size, offset, "CH trigger time");
           uint64_t effective_length = read_u64(data, size, offset, "CH effective length");
           chunk_bytes = read_u64(data, size, offset, "CH chunk bytes");
-          uint64_t envelope_bytes = read_u64(data, size, offset, "CH envelope bytes");
+          envelope_bytes = read_u64(data, size, offset, "CH envelope bytes");
 
-          if ( envelope_reduction != 0 || envelope_bytes != 0 || effective_length != chunk_bytes )
+          if ( effective_length != chunk_bytes )
           {
-            throw std::runtime_error("unsupported IMC3 raw-data layout: envelopes and multi-event chunks are not implemented");
+            throw std::runtime_error("unsupported IMC3 raw-data layout: multi-event chunks with gaps are not implemented");
+          }
+          if ( envelope_bytes != 0 && envelope_reduction == 0 )
+          {
+            throw std::runtime_error("invalid IMC3 envelope: envelope bytes require a reduction factor");
+          }
+          const uint64_t raw_section_bytes = raw_end_ - raw_begin_;
+          if ( envelope_bytes != 0 && (chunk_bytes > raw_section_bytes || envelope_bytes > raw_section_bytes - chunk_bytes) )
+          {
+            throw std::runtime_error("invalid IMC3 envelope: samples and envelope exceed the raw data section");
+          }
+          // Min/max envelopes follow the samples and are skipped, as the format allows for non-imc readers.
+          if ( envelope_bytes != 0 && (is_numeric_event || y_component.numeric_type_ == imc::numtype::timestamp_ascii) )
+          {
+            throw std::runtime_error("unsupported IMC3 raw-data layout: envelopes on event channels are not implemented");
           }
         }
 
@@ -1550,6 +1598,11 @@ namespace imc
         if ( shared_channel[1] != 0 && !has_second_component )
         {
           throw std::runtime_error("invalid IMC3 previous-samples reference: channel has no second component");
+        }
+        const bool all_samples_shared = shared_channel[0] != 0 && (!has_second_component || shared_channel[1] != 0);
+        if ( has_shared_samples && envelope_bytes != 0 && !all_samples_shared )
+        {
+          throw std::runtime_error("unsupported IMC3 previous-samples layout: partially shared channels with envelopes are not implemented");
         }
 
         uint32_t numeric_event_expected_count = 0;
@@ -1715,7 +1768,7 @@ namespace imc
             chn.xbuffer_size_ = static_cast<unsigned long int>(chn.number_of_samples_ * x_bytes_per_sample);
           }
 
-          unsigned long int consumed_raw_bytes = static_cast<unsigned long int>(chunk_bytes);
+          unsigned long int consumed_raw_bytes = static_cast<unsigned long int>(chunk_bytes + envelope_bytes);
           if ( has_shared_samples )
           {
             chn.shared_samples_[0] = shared_channel[0] != 0;
@@ -1871,6 +1924,18 @@ namespace imc
           if ( next_key == key_ct1 )
           {
             parse_text_key(data, size, offset);
+            continue;
+          }
+
+          if ( next_key == key_CT1 )
+          {
+            skip_text_array_key(data, size, offset);
+            continue;
+          }
+
+          if ( next_key == key_cv1 )
+          {
+            skip_single_value_key(data, size, offset);
             continue;
           }
 

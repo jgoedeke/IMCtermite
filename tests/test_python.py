@@ -398,6 +398,71 @@ class TestIMC3Support:
         with pytest.raises(RuntimeError, match="itself shared"):
             ImcTermite(invalid)
 
+    def test_imc3_skips_offline_envelopes_and_famos_variables(self, tmp_path):
+        source_path = require_sample(IMC3_DIR / "imc3_sampleB.dat")
+        source = source_path.read_bytes()
+        reference = ImcTermite(source_path)
+        uuid = reference.get_channels_metadata()[0].uuid
+        expected = reference.get_channel_data(uuid)["y"]
+        y_raw = reference.get_channel_data(uuid, include_x=False, mode="raw")["y"]
+
+        raw_begin = source.index(b"|RN1") + 4
+        raw_end = source.index(b"|RE1")
+        descriptor_begin = source.index(b"|CC1")
+        descriptor_end = len(source) - 32
+        reduction = 64
+        envelope = np.array(
+            [(block.min(), block.max()) for block in np.array_split(y_raw, range(reduction, len(y_raw), reduction))],
+            dtype=y_raw.dtype,
+        ).tobytes()
+
+        def channel(index: int, name: bytes, envelope_bytes: int, previous_samples: bytes = b"") -> bytes:
+            descriptor = bytearray(source[descriptor_begin:descriptor_end])
+            struct.pack_into("<I", descriptor, 4, index)
+            trigger = descriptor.index(b"|CH1")
+            struct.pack_into("<I", descriptor, trigger + 4, reduction)
+            struct.pack_into("<Q", descriptor, trigger + 32, envelope_bytes)
+            descriptor[trigger + 40:trigger + 40] = previous_samples
+            return bytes(descriptor).replace(b"VehicleSpeed_HS", name)
+
+        def text(value: bytes, length_format: str = "<H") -> bytes:
+            return struct.pack(length_format, len(value)) + value
+
+        famos_variables = (
+            b"|CV1" + struct.pack("<Id", 0, 0.0) + struct.pack("<d", 1.5) + bytes([8])
+            + text(b"Gain") + text(b"") + text(b"V")
+            + b"|CT1" + struct.pack("<II", 0, 2) + text(b"Labels") + text(b"")
+            + text(b"first", "<I") + text(b"second", "<I")
+        )
+        metadata = bytearray(source[raw_end:descriptor_begin])
+        struct.pack_into("<IIII", metadata, metadata.index(b"|CA1") + 8, 3, 3, 1, 1)
+        descriptors = (
+            channel(1, b"VehicleSpeed_HS", len(envelope))
+            + channel(2, b"VehicleSpeed_RV", 0)
+            + channel(3, b"VehicleSpeed_SH", len(envelope), b"|Cq1" + struct.pack("<IIHH", int(uuid), 0, 0, 0))
+        )
+        raw = source[:raw_begin] + y_raw.tobytes() + envelope + y_raw[::-1].tobytes()
+        footer = bytearray(source[descriptor_end:])
+        struct.pack_into("<Q", footer, 8, len(raw))
+        sample = tmp_path / "imc3_envelopes.dat"
+        sample.write_bytes(raw + metadata + famos_variables + descriptors + footer)
+
+        parser = ImcTermite(sample)
+        original, reversed_channel, shared = parser.get_channels_metadata()
+
+        assert [original.name, reversed_channel.name, shared.name] == [
+            "VehicleSpeed_HS", "VehicleSpeed_RV", "VehicleSpeed_SH"
+        ]
+        assert_exact_allclose(parser.get_channel_data(original.uuid)["y"], expected)
+        assert_exact_allclose(parser.get_channel_data(reversed_channel.uuid)["y"], expected[::-1])
+        assert_exact_allclose(parser.get_channel_data(shared.uuid)["y"], expected)
+
+        invalid = bytearray(sample.read_bytes())
+        struct.pack_into("<I", invalid, invalid.index(b"|CH1", len(raw)) + 4, 0)
+        sample.write_bytes(invalid)
+        with pytest.raises(RuntimeError, match="envelope bytes require a reduction factor"):
+            ImcTermite(sample)
+
     def test_imc3_rejects_compressed_files(self, tmp_path):
         sample = tmp_path / "compressed_imc3.dat"
         sample.write_bytes(
