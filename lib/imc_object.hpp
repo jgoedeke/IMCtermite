@@ -506,11 +506,20 @@ namespace imc
     }
   };
 
+  // FAMOS time origin, also used when a file carries no NT1 key
+  inline std::tm imc_epoch_tm()
+  {
+    std::tm epoch = std::tm();
+    epoch.tm_year = 80;
+    epoch.tm_mday = 1;
+    return epoch;
+  }
+
   // trigger timestamp (corresponds to key NT1)
   struct triggertime
   {
-    std::tm tms_;
-    double trigger_time_frac_secs_;
+    std::tm tms_ = imc_epoch_tm();
+    double trigger_time_frac_secs_ = 0.0;
 
     // construct members by parsing particular parameters from buffer
     void parse(const unsigned char* buffer, const std::vector<parameter>& parameters)
