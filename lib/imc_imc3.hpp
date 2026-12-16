@@ -1703,7 +1703,8 @@ namespace imc
         chn.dimension_ = has_second_component ? 2 : 1;
         chn.xstepwidth_ = dx;
         chn.xstart_ = x0;
-        chn.xunit_ = xunit;
+        chn.xunit_ = (component_combination == 2 || component_combination == 3)
+          ? x_component.unit_ : xunit;
         chn.yname_ = name;
         chn.yunit_ = y_component.unit_;
         chn.ydatatp_ = y_component.numeric_type_;

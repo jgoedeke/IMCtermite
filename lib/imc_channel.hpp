@@ -1091,7 +1091,7 @@ namespace imc
         if (chnenv_.compenv2_.NTuuid_.empty()) chnenv_.compenv2_.NTuuid_ = chnenv_.NTuuid_;
         if (chnenv_.compenv2_.CDuuid_.empty()) chnenv_.compenv2_.CDuuid_ = chnenv_.CDuuid_;
 
-        // comp_group1 contains x-data, comp_group2 contains y-data
+        // XY stores Y in the first component and X in the second.
         component_group comp_group1(chnenv_.compenv1_, blocks_, buffer_);
         component_group comp_group2(chnenv_.compenv2_, blocks_, buffer_);
         dimension_ = 2;
@@ -1115,6 +1115,7 @@ namespace imc
         {
           xfactor_ = comp_group2.CR_.factor_;
           xoffset_ = comp_group2.CR_.offset_;
+          xunit_ = comp_group2.CR_.unit_;
         }
         else
         {
@@ -1125,6 +1126,7 @@ namespace imc
         {
           yfactor_ = comp_group1.CR_.factor_;
           yoffset_ = comp_group1.CR_.offset_;
+          yunit_ = comp_group1.CR_.unit_;
         }
         else
         {
