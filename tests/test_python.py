@@ -521,10 +521,10 @@ class TestIMC3Support:
             ImcTermite(str(sample).encode())
 
     def test_imc3_skips_length_delimited_channel_extension(self, tmp_path):
-        source = require_sample(IMC3_DIR / "imc3_sampleB.dat")
+        source = require_sample(TSA_DIR / "imc3_TsaChannel.dat")
         original = ImcTermite(source)
         original_channel, = original.get_channels_metadata()
-        original_data = original.get_channel_data(original_channel.uuid, mode="raw")["y"]
+        original_events = original.get_channel_events(original_channel.uuid)
         payload = bytes.fromhex(
             "696d632d6266000181000000789ce3620002f66020918f0363038d208211c600822019"
             "0626060611309b052aa600a11ef87131303a073903997e404df1401a00a4500769"
@@ -547,9 +547,12 @@ class TestIMC3Support:
         parser = ImcTermite(sample)
         channel, = parser.get_channels_metadata()
 
+        assert channel.kind == "tsa_event"
         assert channel.name == original_channel.name
         assert channel.sample_count == original_channel.sample_count
-        np.testing.assert_array_equal(parser.get_channel_data(channel.uuid, mode="raw")["y"], original_data)
+        events = parser.get_channel_events(channel.uuid)
+        assert events["texts"] == original_events["texts"]
+        np.testing.assert_array_equal(events["timestamps"], original_events["timestamps"])
 
     def test_imc3_rejects_summary_envelope_data(self, tmp_path):
         def mutate(data: bytearray) -> None:
