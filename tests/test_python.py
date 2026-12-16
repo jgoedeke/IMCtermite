@@ -1125,6 +1125,26 @@ class TestChannelStateRegression:
 
         assert metadata.absolute_trigger_time == pytest.approx(1241805184.687, abs=1e-9)
 
+    def test_xy_absolute_trigger_includes_fractional_buffer_time(self, tmp_path):
+        sample = self._xy_sample(tmp_path, [0.0, 1.0], [1.0, 2.0])
+        raw = sample.read_bytes()
+        raw = raw.replace(
+            self._block("NT", "1,1,2020,0,0,0"),
+            self._block("NT", "1,1,2020,0,0,0.75"),
+        )
+        buffers = (
+            ("1,0,1,1,0,16,0,16,1,0,0,", "1,0,1,1,0,16,0,16,1,0,86400.5,"),
+            ("1,0,2,1,16,16,0,16,1,0,0,", "1,0,2,1,16,16,0,16,1,0,86400.5,"),
+        )
+        for original, updated in buffers:
+            raw = raw.replace(self._block("Cb", original), self._block("Cb", updated))
+        sample.write_bytes(raw)
+
+        metadata = ImcTermite(sample).get_channels_metadata()[0]
+
+        assert metadata.trigger_time == pytest.approx(1262304000.75)
+        assert metadata.absolute_trigger_time == pytest.approx(1262390401.25)
+
     @staticmethod
     def _block(key: str, payload, version: int = 1) -> bytes:
         if isinstance(payload, str):

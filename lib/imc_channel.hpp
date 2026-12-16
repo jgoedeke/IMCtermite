@@ -1135,7 +1135,10 @@ namespace imc
         std::time_t ts = imc::utc_timegm(&comp_group2.NT_.tms_);
         trigger_time_ = std::chrono::system_clock::from_time_t(ts);
         trigger_time_frac_secs_ = comp_group2.NT_.trigger_time_frac_secs_;
-        absolute_trigger_time_ = trigger_time_;
+        addtime_ = comp_group2.Cb_.add_time_;
+        absolute_trigger_time_ = trigger_time_ + std::chrono::duration_cast<std::chrono::system_clock::duration>(
+          std::chrono::duration<double>(addtime_)
+        );
       }
       else
       {
