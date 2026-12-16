@@ -85,6 +85,31 @@ class TestModuleImport:
         assert imc is not None
 
 
+class TestIMC2BlockBoundaries:
+    @pytest.mark.parametrize("with_following_block", [False, True])
+    def test_marker_bytes_at_end_of_sample_payload(self, tmp_path, with_following_block):
+        source = require_sample(SAMPLES_DIR / "components" / "imc2_component_payload_block_marker.dat")
+        data = source.read_bytes()
+        if with_following_block:
+            data += b"|NL,1,10,1252,0x407;"
+        sample = tmp_path / "block-marker.dat"
+        sample.write_bytes(data)
+
+        parser = ImcTermite(sample)
+        channel = next(ch for ch in parser.get_channels_metadata() if ch.name == "SixByteXY")
+        values = parser.get_channel_data(channel.uuid, mode="raw", include_x=True)
+        assert values["x"][-1] == int.from_bytes(b"|N\x03\x00\x00\x00", "little")
+        if with_following_block:
+            assert parser.get_file_metadata().language_code == "0x407"
+
+    def test_marker_bytes_after_sample_block_are_still_rejected(self, tmp_path):
+        source = require_sample(SAMPLES_DIR / "components" / "imc2_component_payload_block_marker.dat")
+        sample = tmp_path / "trailing-marker.dat"
+        sample.write_bytes(source.read_bytes() + b"\x00|N\xde\x00")
+        with pytest.raises(RuntimeError, match="invalid block or corrupt buffer"):
+            ImcTermite(sample)
+
+
 class TestChannelListing:
     """Test channel metadata retrieval"""
     

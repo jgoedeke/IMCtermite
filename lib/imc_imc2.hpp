@@ -135,9 +135,13 @@ namespace imc
 
                   rawblocks_.push_back(blk);
 
-                  if ( i+length < buffer_size_ )
+                  if ( blk.get_end() < buffer_size_ )
                   {
-                    i += length;
+                    i = blk.get_end();
+                  }
+                  else
+                  {
+                    break;
                   }
                 }
                 else

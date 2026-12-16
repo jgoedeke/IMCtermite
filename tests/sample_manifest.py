@@ -300,6 +300,7 @@ BASIC_SAMPLE_GROUP_NAMES = (
     }
     | {
         "components/imc2_component_payload_6byte.dat": ["SixByteY", "SixByteXY"],
+        "components/imc2_component_payload_block_marker.dat": ["SixByteY", "SixByteXY"],
         "components/imc3_component_payload_6byte.dat": ["SixByteY", "SixByteXY"],
         "metadata/imc2_object_and_file_metadata.dat": ["Signal"],
         "metadata/imc3_object_and_file_metadata.dat": ["MetadataGroup"],
@@ -432,7 +433,7 @@ BASIC_SAMPLE_INFO_CASES = _with_basic_group_names((
         channel_names=["circle"],
     )
     | _build_basic_sample_info(
-        ["components/imc2_component_payload_6byte.dat"],
+        ["components/imc2_component_payload_6byte.dat", "components/imc2_component_payload_block_marker.dat"],
         datatypes=["13", "13"],
     )
     | _build_basic_sample_info(
