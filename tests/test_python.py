@@ -1103,6 +1103,25 @@ class TestChannelStateRegression:
         events = parser.get_channel_events(metadata.uuid)["events"]
         assert [event["timestamp"] for event in events] == [120.5, 245.25]
 
+    def test_fractional_component_add_time_is_preserved(self, tmp_path):
+        source = require_sample(DATASET_A / "datasetA_1.raw")
+        raw = source.read_bytes()
+        cb_start = raw.index(b"|Cb,")
+        cb_end = raw.index(b";", cb_start) + 1
+        _, version, _, payload_and_end = raw[cb_start:cb_end].split(b",", 3)
+        payload = payload_and_end[:-1].split(b",")
+        assert payload[-1] == b""
+        payload[-2] = b"1241805184.687"
+        payload_bytes = b",".join(payload)
+        cb = b"|Cb," + version + b"," + str(len(payload_bytes)).encode() + b"," + payload_bytes + b";"
+        raw = raw[:cb_start] + cb + raw[cb_end:]
+        sample = tmp_path / "fractional_add_time.raw"
+        sample.write_bytes(raw)
+
+        metadata = ImcTermite(sample).get_channels_metadata()[0]
+
+        assert metadata.absolute_trigger_time == pytest.approx(1241805184.687, abs=1e-9)
+
     @staticmethod
     def _block(key: str, payload, version: int = 1) -> bytes:
         if isinstance(payload, str):
