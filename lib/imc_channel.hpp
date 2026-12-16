@@ -898,7 +898,7 @@ namespace imc
     unsigned long int xbuffer_offset_, ybuffer_offset_;
     unsigned long int xbuffer_size_, ybuffer_size_;
     imc::packaging xpackaging_{}, ypackaging_{};
-    long int addtime_;
+    double addtime_;
     imc::numtype xdatatp_, ydatatp_;
     std::vector<imc::datatype> xdata_, ydata_;
     std::vector<std::string> textdata_;
@@ -1076,8 +1076,10 @@ namespace imc
         trigger_time_ = std::chrono::system_clock::from_time_t(ts);
         trigger_time_frac_secs_ = comp_group1.NT_.trigger_time_frac_secs_;
         // calculate absolute trigger-time
-        addtime_ = static_cast<long int>(comp_group1.Cb_.add_time_);
-        absolute_trigger_time_ = trigger_time_ + std::chrono::seconds(addtime_);
+        addtime_ = comp_group1.Cb_.add_time_;
+        absolute_trigger_time_ = trigger_time_ + std::chrono::duration_cast<std::chrono::system_clock::duration>(
+          std::chrono::duration<double>(addtime_)
+        );
         //                                       + std::chrono::nanoseconds((long int)(trigger_time_frac_secs_*1.e9));
       }
       else if ( !chnenv_.compenv1_.uuid_.empty() && !chnenv_.compenv2_.uuid_.empty() )
@@ -1133,7 +1135,10 @@ namespace imc
         std::time_t ts = imc::utc_timegm(&comp_group2.NT_.tms_);
         trigger_time_ = std::chrono::system_clock::from_time_t(ts);
         trigger_time_frac_secs_ = comp_group2.NT_.trigger_time_frac_secs_;
-        absolute_trigger_time_ = trigger_time_;
+        addtime_ = comp_group2.Cb_.add_time_;
+        absolute_trigger_time_ = trigger_time_ + std::chrono::duration_cast<std::chrono::system_clock::duration>(
+          std::chrono::duration<double>(addtime_)
+        );
       }
       else
       {

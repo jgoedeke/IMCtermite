@@ -520,6 +520,40 @@ class TestIMC3Support:
         with pytest.raises(RuntimeError, match="unsupported IMC3 trailing metadata key"):
             ImcTermite(str(sample).encode())
 
+    def test_imc3_skips_length_delimited_channel_extension(self, tmp_path):
+        source = require_sample(TSA_DIR / "imc3_TsaChannel.dat")
+        original = ImcTermite(source)
+        original_channel, = original.get_channels_metadata()
+        original_events = original.get_channel_events(original_channel.uuid)
+        payload = bytes.fromhex(
+            "696d632d6266000181000000789ce3620002f66020918f0363038d208211c600822019"
+            "0626060611309b052aa600a11ef87131303a073903997e404df1401a00a4500769"
+        )
+
+        def mutate(data: bytearray) -> None:
+            offset = data.find(b"|CN1")
+            assert offset != -1
+            extension = b"|CX1" + struct.pack("<I", len(payload)) + payload
+            footer_target_offset = len(data) - 24
+            re_offset = struct.unpack_from("<Q", data, footer_target_offset)[0]
+            data[offset:offset] = extension
+            if offset <= re_offset:
+                struct.pack_into("<Q", data, len(data) - 24, re_offset + len(extension))
+
+        data = bytearray(source.read_bytes())
+        mutate(data)
+        sample = tmp_path / "imc3_cx1_channel_extension.raw"
+        sample.write_bytes(data)
+        parser = ImcTermite(sample)
+        channel, = parser.get_channels_metadata()
+
+        assert channel.kind == "tsa_event"
+        assert channel.name == original_channel.name
+        assert channel.sample_count == original_channel.sample_count
+        events = parser.get_channel_events(channel.uuid)
+        assert events["texts"] == original_events["texts"]
+        np.testing.assert_array_equal(events["timestamps"], original_events["timestamps"])
+
     def test_imc3_rejects_summary_envelope_data(self, tmp_path):
         def mutate(data: bytearray) -> None:
             offset = self._cs1_offset(data) + 32
@@ -1071,6 +1105,45 @@ class TestChannelStateRegression:
         assert parser.get_channels(False)[0]["trigger-time"] == ""
         events = parser.get_channel_events(metadata.uuid)["events"]
         assert [event["timestamp"] for event in events] == [120.5, 245.25]
+
+    def test_fractional_component_add_time_is_preserved(self, tmp_path):
+        source = require_sample(DATASET_A / "datasetA_1.raw")
+        raw = source.read_bytes()
+        cb_start = raw.index(b"|Cb,")
+        cb_end = raw.index(b";", cb_start) + 1
+        _, version, _, payload_and_end = raw[cb_start:cb_end].split(b",", 3)
+        payload = payload_and_end[:-1].split(b",")
+        assert payload[-1] == b""
+        payload[-2] = b"1241805184.687"
+        payload_bytes = b",".join(payload)
+        cb = b"|Cb," + version + b"," + str(len(payload_bytes)).encode() + b"," + payload_bytes + b";"
+        raw = raw[:cb_start] + cb + raw[cb_end:]
+        sample = tmp_path / "fractional_add_time.raw"
+        sample.write_bytes(raw)
+
+        metadata = ImcTermite(sample).get_channels_metadata()[0]
+
+        assert metadata.absolute_trigger_time == pytest.approx(1241805184.687, abs=1e-9)
+
+    def test_xy_absolute_trigger_includes_fractional_buffer_time(self, tmp_path):
+        sample = self._xy_sample(tmp_path, [0.0, 1.0], [1.0, 2.0])
+        raw = sample.read_bytes()
+        raw = raw.replace(
+            self._block("NT", "1,1,2020,0,0,0"),
+            self._block("NT", "1,1,2020,0,0,0.75"),
+        )
+        buffers = (
+            ("1,0,1,1,0,16,0,16,1,0,0,", "1,0,1,1,0,16,0,16,1,0,86400.5,"),
+            ("1,0,2,1,16,16,0,16,1,0,0,", "1,0,2,1,16,16,0,16,1,0,86400.5,"),
+        )
+        for original, updated in buffers:
+            raw = raw.replace(self._block("Cb", original), self._block("Cb", updated))
+        sample.write_bytes(raw)
+
+        metadata = ImcTermite(sample).get_channels_metadata()[0]
+
+        assert metadata.trigger_time == pytest.approx(1262304000.75)
+        assert metadata.absolute_trigger_time == pytest.approx(1262390401.25)
 
     @staticmethod
     def _block(key: str, payload, version: int = 1) -> bytes:
