@@ -386,6 +386,7 @@ namespace imc
           channel_order_.push_back(channel_uuid);
 
           chnenv.CNuuid_.clear();
+          chnenv.previous_CNuuids_.clear();
 
           chnenv.CBuuid_.clear();
           chnenv.CGuuid_.clear();
@@ -433,6 +434,8 @@ namespace imc
           else if ( blk.get_key().name_ == "CI" ) chnenv.CIuuid_ = blk.get_uuid();
           else if ( blk.get_key().name_ == "CN" )
           {
+            // Keep the last CN as the legacy word identity, but retain all bit labels.
+            if ( !chnenv.CNuuid_.empty() ) chnenv.previous_CNuuids_.push_back(chnenv.CNuuid_);
             chnenv.CNuuid_ = blk.get_uuid();
             chnenv.Npuuids_ = std::move(pending_property_uuids);
             pending_property_uuids.clear();

@@ -54,6 +54,15 @@ namespace imc
     std::string content;
   };
 
+  struct digital_bit_metadata
+  {
+    int schema_version = 1;
+    uint64_t index = 0;
+    uint64_t group_index = 0;
+    std::string name;
+    std::string comment;
+  };
+
   struct channel_metadata
   {
     int schema_version = 1;
@@ -91,6 +100,7 @@ namespace imc
     double y_offset = 0.0;
     std::vector<property_metadata> properties;
     bool has_trigger_time = true;
+    std::vector<digital_bit_metadata> digital_bits;
 
     int kind_code() const
     {

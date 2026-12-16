@@ -33,6 +33,13 @@ cdef extern from "imc_raw.hpp" namespace "imc":
     string comment
     string content
 
+  cdef struct digital_bit_metadata:
+    int schema_version
+    unsigned long long index
+    unsigned long long group_index
+    string name
+    string comment
+
   cdef struct channel_metadata:
     int schema_version
     string uuid
@@ -68,6 +75,7 @@ cdef extern from "imc_raw.hpp" namespace "imc":
     double y_factor
     double y_offset
     vector[property_metadata] properties
+    vector[digital_bit_metadata] digital_bits
     int kind_code()
 
   cdef struct channel_events:

@@ -1082,6 +1082,29 @@ class TestChannelStateRegression:
         assert channel["ydata"] == []
         assert list(parser.iter_channel_numpy(channel["uuid"])) == []
 
+    def test_imc2_digital_word_preserves_named_bits(self, tmp_path):
+        raw = self._block("CF", "1", version=2) + self._block("CK", "1,1")
+        raw += self._block("CG", "1,1,1")
+        raw += self._block("CD", "1,1,1,s,0,0,0")
+        raw += self._block("CC", "1,2")
+        raw += self._block("CP", "1,2,11,16,0,0,1,0")
+        raw += self._block("CN", "0,0,1,5,Ready,3,low")
+        raw += self._block("CN", "0,0,16,4,Busy,4,high")
+        raw += self._block("Cb", "1,0,1,1,0,8,0,8,1,0,0,")
+        raw += self._block("CS", b"1," + struct.pack("<4H", 0, 1, 32768, 32769))
+        sample = tmp_path / "digital_word.dat"
+        sample.write_bytes(raw)
+
+        parser = ImcTermite(sample)
+        channel, = parser.get_channels_metadata()
+        assert [(bit.index, bit.name, bit.comment) for bit in channel.digital_bits] == [
+            (1, "Ready", "low"), (16, "Busy", "high"),
+        ]
+        assert parser.get_channel_metadata(channel.uuid).digital_bits == channel.digital_bits
+        assert parser.get_channels(False)[0]["name"] == "Busy"
+        words = parser.get_channel_data(channel.uuid, mode="raw")["y"]
+        np.testing.assert_array_equal(words, [0, 1, 32768, 32769])
+
     def test_missing_channel_trigger_preserves_event_timestamps(self, tmp_path):
         raw = self._block("CF", "1", version=2) + self._block("CK", "1,1")
         raw += self._block("CG", "1,1,1")
