@@ -188,6 +188,13 @@ namespace imc
     double timestamp = 0.0;
     double xstart = 0.0;
     double xstepwidth = 1.0;
+
+    void apply_time_base(unsigned long int valid_cd, double channel_start, double channel_step)
+    {
+      // Cv (IMC2) and Cw1 (IMC3) independently select which event fields override the channel.
+      if ( (valid_cd & 0x01U) == 0 ) xstepwidth = channel_step;
+      if ( (valid_cd & 0x02U) == 0 ) xstart = channel_start;
+    }
   };
 
   inline uint16_t read_tsa_u16(const unsigned char* data)
