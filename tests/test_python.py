@@ -520,6 +520,30 @@ class TestIMC3Support:
         with pytest.raises(RuntimeError, match="unsupported IMC3 trailing metadata key"):
             ImcTermite(str(sample).encode())
 
+    def test_imc3_skips_length_delimited_channel_extension(self, tmp_path):
+        source = require_sample(IMC3_DIR / "imc3_sanitized_02.raw")
+        original = ImcTermite(source)
+        original_channel, = original.get_channels_metadata()
+        original_data = original.get_channel_data(original_channel.uuid, mode="raw")["y"]
+        payload = b"imc-bf" + bytes(range(62))
+
+        def mutate(data: bytearray) -> None:
+            offset = data.find(b"|CN1")
+            assert offset != -1
+            extension = b"|CX1" + struct.pack("<I", len(payload)) + payload
+            data[offset:offset] = extension
+            footer_target_offset = len(data) - 24
+            re_offset = struct.unpack_from("<Q", data, footer_target_offset)[0]
+            struct.pack_into("<Q", data, footer_target_offset, re_offset + len(extension))
+
+        sample = self._mutated_imc3_sample(tmp_path, "imc3_cx1_channel_extension.raw", mutate)
+        parser = ImcTermite(sample)
+        channel, = parser.get_channels_metadata()
+
+        assert channel.name == original_channel.name
+        assert channel.sample_count == original_channel.sample_count
+        np.testing.assert_array_equal(parser.get_channel_data(channel.uuid, mode="raw")["y"], original_data)
+
     def test_imc3_rejects_summary_envelope_data(self, tmp_path):
         def mutate(data: bytearray) -> None:
             offset = self._cs1_offset(data) + 32

@@ -59,6 +59,7 @@ namespace imc
     constexpr uint32_t key_cw1 = make_key('|','C','w','1');
     constexpr uint32_t key_cq1 = make_key('|','C','q','1');
     constexpr uint32_t key_cz1 = make_key('|','C','Z','1');
+    constexpr uint32_t key_cx1 = make_key('|','C','X','1');
     constexpr uint32_t key_cn1 = make_key('|','C','N','1');
     constexpr uint32_t key_cj1 = make_key('|','C','J','1');
     constexpr uint32_t key_ce1 = make_key('|','C','E','1');
@@ -1228,6 +1229,17 @@ namespace imc
         (void)read_double(data, size, offset, "CD1 y max");
       }
 
+      void skip_channel_extension_key(const unsigned char* data, size_t size, size_t& offset)
+      {
+        if ( read_u32(data, size, offset, "CX1 key") != key_cx1 )
+        {
+          throw std::runtime_error("invalid IMC3 channel extension key");
+        }
+        uint32_t payload_size = read_u32(data, size, offset, "CX1 payload length");
+        ensure_available(offset, payload_size, size, "CX1 payload");
+        offset += payload_size;
+      }
+
       std::vector<imc::property_metadata> parse_properties_key(const unsigned char* data, size_t size, size_t& offset)
       {
         if ( read_u32(data, size, offset, "CP1 key") != key_cp1 )
@@ -1626,6 +1638,11 @@ namespace imc
         while ( peek_u32(data, size, offset, "optional display key") == key_CD1 )
         {
           skip_display_key(data, size, offset);
+        }
+
+        while ( peek_u32(data, size, offset, "optional CX1 key") == key_cx1 )
+        {
+          skip_channel_extension_key(data, size, offset);
         }
 
         if ( read_u32(data, size, offset, "CN1 key") != key_cn1 )
