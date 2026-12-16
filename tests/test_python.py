@@ -521,22 +521,29 @@ class TestIMC3Support:
             ImcTermite(str(sample).encode())
 
     def test_imc3_skips_length_delimited_channel_extension(self, tmp_path):
-        source = require_sample(IMC3_DIR / "imc3_sanitized_02.raw")
+        source = require_sample(IMC3_DIR / "imc3_sampleB.dat")
         original = ImcTermite(source)
         original_channel, = original.get_channels_metadata()
         original_data = original.get_channel_data(original_channel.uuid, mode="raw")["y"]
-        payload = b"imc-bf" + bytes(range(62))
+        payload = bytes.fromhex(
+            "696d632d6266000181000000789ce3620002f66020918f0363038d208211c600822019"
+            "0626060611309b052aa600a11ef87131303a073903997e404df1401a00a4500769"
+        )
 
         def mutate(data: bytearray) -> None:
             offset = data.find(b"|CN1")
             assert offset != -1
             extension = b"|CX1" + struct.pack("<I", len(payload)) + payload
-            data[offset:offset] = extension
             footer_target_offset = len(data) - 24
             re_offset = struct.unpack_from("<Q", data, footer_target_offset)[0]
-            struct.pack_into("<Q", data, footer_target_offset, re_offset + len(extension))
+            data[offset:offset] = extension
+            if offset <= re_offset:
+                struct.pack_into("<Q", data, len(data) - 24, re_offset + len(extension))
 
-        sample = self._mutated_imc3_sample(tmp_path, "imc3_cx1_channel_extension.raw", mutate)
+        data = bytearray(source.read_bytes())
+        mutate(data)
+        sample = tmp_path / "imc3_cx1_channel_extension.raw"
+        sample.write_bytes(data)
         parser = ImcTermite(sample)
         channel, = parser.get_channels_metadata()
 
