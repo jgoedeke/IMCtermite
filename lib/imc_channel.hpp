@@ -599,6 +599,7 @@ namespace imc
     // channel types
     std::string CBuuid_, CGuuid_, CIuuid_, CTuuid_;
     std::string CNuuid_, CDuuid_, NTuuid_;
+    std::vector<std::string> previous_CNuuids_;
     std::string CSuuid_;
     std::string CVuuid_, Cvuuid_;
     std::vector<std::string> Npuuids_;
@@ -618,6 +619,7 @@ namespace imc
       CIuuid_.clear();
       CTuuid_.clear();
       CNuuid_.clear();
+      previous_CNuuids_.clear();
       CDuuid_.clear();
       NTuuid_.clear();
       CSuuid_.clear();
@@ -890,6 +892,7 @@ namespace imc
     std::string name_, comment_;
     std::string origin_, origin_comment_, text_;
     std::vector<property_metadata> properties_;
+    std::vector<digital_bit_metadata> digital_bits_;
     bool has_trigger_time_ = true;
     std::chrono::system_clock::time_point trigger_time_, absolute_trigger_time_;
     double trigger_time_frac_secs_;
@@ -1156,6 +1159,24 @@ namespace imc
         // no datafield
       }
 
+      if ( ydatatp_ == numtype::two_byte_word_digital )
+      {
+        auto add_bit = [&](const imc::channelobj& bit)
+        {
+          if ( bit.index_bit_ != 0 )
+          {
+            digital_bits_.push_back({1, bit.index_bit_, bit.group_index_, bit.name_, bit.comment_});
+          }
+        };
+        for ( const auto& uuid : chnenv_.previous_CNuuids_ )
+        {
+          imc::channelobj bit;
+          bit.parse(buffer_, blocks_->at(uuid).get_parameters());
+          add_bit(bit);
+        }
+        add_bit(CN_);
+      }
+
       // start converting binary buffer to imc::datatype
       if ( !chnenv_.CSuuid_.empty() ) init_metadata();
 
@@ -1280,6 +1301,7 @@ namespace imc
       result.y_factor = yfactor_;
       result.y_offset = yoffset_;
       result.properties = properties_;
+      result.digital_bits = digital_bits_;
       return result;
     }
 
@@ -1987,6 +2009,11 @@ namespace imc
         conv.convert(xunit_);
         conv.convert(group_name_);
         conv.convert(group_comment_);
+        for ( auto& bit : digital_bits_ )
+        {
+          conv.convert(bit.name);
+          conv.convert(bit.comment);
+        }
       }
     }
 

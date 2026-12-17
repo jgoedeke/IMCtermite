@@ -1,7 +1,7 @@
 # distutils: language = c++
 # cython: language_level = 3
 
-from imctermite._native cimport channel_chunk, channel_event_chunk, channel_events, channel_metadata, cppimctermite, file_metadata, group_metadata, property_metadata, text_object_metadata
+from imctermite._native cimport channel_chunk, channel_event_chunk, channel_events, channel_metadata, cppimctermite, digital_bit_metadata, file_metadata, group_metadata, property_metadata, text_object_metadata
 
 cimport numpy as cnp
 import numpy as np
@@ -74,6 +74,16 @@ cdef dict _decode_channel_metadata(channel_metadata metadata):
     "y_factor": metadata.y_factor,
     "y_offset": metadata.y_offset,
     "properties": [_decode_property_metadata(metadata.properties[index]) for index in range(metadata.properties.size())],
+    "digital_bits": [_decode_digital_bit(metadata.digital_bits[index]) for index in range(metadata.digital_bits.size())],
+  }
+
+cdef dict _decode_digital_bit(digital_bit_metadata bit):
+  return {
+    "schema_version": bit.schema_version,
+    "index": bit.index,
+    "group_index": bit.group_index,
+    "name": bit.name.decode('utf-8', errors='replace'),
+    "comment": bit.comment.decode('utf-8', errors='replace'),
   }
 
 cdef dict _decode_property_metadata(property_metadata metadata):
