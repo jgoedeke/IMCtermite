@@ -198,6 +198,16 @@ class TestChannelListing:
         assert [channel['group']['name'] for channel in channels] == ['kanal1', 'kanal2', 'E06_6_121']
         assert [int(channel['uuid']) for channel in channels] == sorted(int(channel['uuid']) for channel in channels)
 
+    @pytest.mark.parametrize("format_name", ["imc2", "imc3"])
+    def test_xy_units_come_from_the_stored_components(self, format_name):
+        sample = require_sample(SAMPLES_DIR / "components" / f"{format_name}_component_payload_6byte.dat")
+        parser = ImcTermite(sample)
+        xy = next(channel for channel in parser.get_channels_metadata() if channel.dimension == 2)
+        legacy = next(channel for channel in parser.get_channels(False) if channel["uuid"] == xy.uuid)
+
+        assert (xy.x_unit, xy.y_unit) == ("s", "count")
+        assert (legacy["xunit"], legacy["yunit"]) == ("s", "count")
+
     @pytest.mark.parametrize(
         "sample_path",
         [
