@@ -662,6 +662,30 @@ class TestTSASupport:
         assert imc2_channel["textdata"] == imc3_channel["textdata"] == ["hello", "0123456789"]
         assert_exact_allclose(imc2_channel["xdata"], imc3_channel["xdata"])
 
+    @pytest.mark.parametrize("tail_bytes", [4, 8])
+    def test_imc2_tsa_preserves_complete_samples_before_partial_tail(self, tmp_path, tail_bytes, capfd):
+        source = require_sample(TSA_DIR / "imc2_TsaChannel.dat")
+        block = TestChannelStateRegression._block
+        header = source.read_bytes().split(b"|CS,")[0]
+        payload = struct.pack("<HH", 0, 4)
+        for tick in range(1, 17):
+            payload += struct.pack("<HHI4s", 12, tick, 0, b"TEST")
+        payload += struct.pack("<HHI", 12, 17, 0)[:tail_bytes]
+        header = header.replace(
+            block("Cb", "1,0,1,1,0,40,0,40,1,0,0,"),
+            block("Cb", f"1,0,1,1,0,{len(payload)},0,{len(payload)},1,0,0,"),
+        )
+        sample = tmp_path / "imc2_tsa_partial_tail.dat"
+        sample.write_bytes(header + block("CS", b"1," + payload))
+
+        parser = ImcTermite(sample)
+        channel, = parser.get_channels_metadata()
+        assert channel.sample_count == 16
+        assert f"incomplete final TSA sample ({tail_bytes} of 12 bytes)" in capfd.readouterr().err
+        events = parser.get_channel_events(channel.uuid)
+        assert events["texts"] == ["TEST"] * 16
+        assert_exact_allclose(events["timestamps"], np.arange(1, 17) * 0.001)
+
     def test_tsa_payload_without_sample_boundary_has_no_events(self, tmp_path):
         # Synch_Next of the first cluster points at the end of the payload: every
         # byte belongs to a sample that started before the recording window.
@@ -694,6 +718,30 @@ class TestTSASupport:
                                         block("CS", b"1," + struct.pack("<HH", 0, len(payload) + 4) + stale)))
         with pytest.raises(RuntimeError, match="initial sample offset exceeds"):
             ImcTermite(invalid)
+
+    @pytest.mark.parametrize("first_boundary", [512, 544, 1056])
+    def test_tsa_first_boundary_counts_physical_sync_headers(self, tmp_path, first_boundary):
+        source = require_sample(TSA_DIR / "imc2_TsaChannel.dat")
+        block = TestChannelStateRegression._block
+        header, records = source.read_bytes().split(b"|CS,1,42,1,")
+        prefix = bytearray(first_boundary)
+        for start in range(0, first_boundary, 512):
+            struct.pack_into("<HH", prefix, start, 0, first_boundary - start)
+        if first_boundary % 512 == 0:
+            prefix += struct.pack("<HH", 0, 4)
+        payload = prefix + records[4:-1]
+        header = header.replace(
+            block("Cb", "1,0,1,1,0,40,0,40,1,0,0,"),
+            block("Cb", f"1,0,1,1,0,{len(payload)},0,{len(payload)},1,0,0,"),
+        )
+        sample = tmp_path / "imc2_tsa_multicluster_start.dat"
+        sample.write_bytes(header + block("CS", b"1," + payload))
+
+        parser = ImcTermite(sample)
+        channel, = parser.get_channels_metadata()
+        events = parser.get_channel_events(channel.uuid)
+        assert events["texts"] == ["hello", "0123456789"]
+        assert_exact_allclose(events["timestamps"], np.array([20.0, 40.0]))
 
     @pytest.mark.parametrize(
         "sample_name,expected_name,expected_length,expected_x_first,expected_text_first,expected_x_last,expected_text_last",

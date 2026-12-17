@@ -9,6 +9,7 @@
 #include "imc_metadata.hpp"
 #include "imc_payload.hpp"
 #include <functional>
+#include <iostream>
 #include <sstream>
 #include <cctype>
 #include <math.h>
@@ -300,7 +301,8 @@ namespace imc
   inline bool try_parse_tsa_logical_stream(const unsigned char* data,
                                            size_t size,
                                            std::vector<tsa_event_descriptor>& events,
-                                           std::string* failure = nullptr)
+                                           std::string* failure = nullptr,
+                                           bool allow_partial_tail = false)
   {
     events.clear();
     size_t cursor = 0;
@@ -327,6 +329,13 @@ namespace imc
       size_t padded_length = (length + 3U) & ~static_cast<size_t>(3U);
       if ( cursor + padded_length > size )
       {
+        // A recording can stop mid-record. Do not reinterpret a synchronized prefix as a leading fragment.
+        if ( allow_partial_tail && !events.empty() && length <= 0x3fffU && (size - cursor) % 4 == 0 )
+        {
+          std::cerr << "WARNING: ignoring incomplete final TSA sample ("
+                    << size - cursor << " of " << padded_length << " bytes)\n";
+          return true;
+        }
         if ( failure != nullptr ) *failure = "invalid TSA payload: truncated sample";
         return false;
       }
@@ -343,11 +352,16 @@ namespace imc
     return true;
   }
 
-  inline tsa_index_data build_tsa_index(const unsigned char* data, size_t size)
+  inline tsa_index_data build_tsa_index(const unsigned char* data, size_t size, bool allow_partial_tail = false)
   {
     tsa_index_data index;
     index.logical_stream.reserve(size);
-    size_t initial_logical_skip = 0;
+    // Synch_Next counts physical bytes, including every intervening sync header.
+    const size_t first_sample_offset = size >= 4 ? read_tsa_u16(data + 2) : 0;
+    if ( first_sample_offset > size )
+    {
+      throw std::runtime_error("invalid TSA payload: initial sample offset exceeds physical stream");
+    }
 
     for ( size_t cluster_start = 0; cluster_start < size; cluster_start += 512 )
     {
@@ -358,11 +372,6 @@ namespace imc
       }
 
       uint16_t synch_last = read_tsa_u16(data + cluster_start);
-      uint16_t first_sample_offset = read_tsa_u16(data + cluster_start + 2);
-      if ( cluster_start == 0 && first_sample_offset >= 4 )
-      {
-        initial_logical_skip = static_cast<size_t>(first_sample_offset - 4U);
-      }
       if ( synch_last > index.logical_stream.size() )
       {
         index.logical_stream.clear();
@@ -373,19 +382,11 @@ namespace imc
       }
 
       size_t cluster_end = (std::min)(cluster_start + static_cast<size_t>(512), size);
-      index.logical_stream.insert(index.logical_stream.end(), data + cluster_start + 4, data + cluster_end);
-    }
-
-    if ( initial_logical_skip > 0 )
-    {
-      if ( initial_logical_skip > index.logical_stream.size() )
+      const size_t begin = (std::max)(cluster_start + 4, first_sample_offset);
+      if ( begin < cluster_end )
       {
-        throw std::runtime_error("invalid TSA payload: initial sample offset exceeds logical stream");
+        index.logical_stream.insert(index.logical_stream.end(), data + begin, data + cluster_end);
       }
-      index.logical_stream.erase(
-        index.logical_stream.begin(),
-        index.logical_stream.begin() + static_cast<std::ptrdiff_t>(initial_logical_skip)
-      );
     }
 
     std::string parse_failure;
@@ -393,7 +394,8 @@ namespace imc
       index.logical_stream.data(),
       index.logical_stream.size(),
       index.events,
-      &parse_failure
+      &parse_failure,
+      allow_partial_tail && first_sample_offset >= 4 && first_sample_offset % 4 == 0
     ) )
     {
       return index;
@@ -1499,7 +1501,7 @@ namespace imc
 
       ensure_tsa_raw_payload();
 
-      tsa_index_data index = build_tsa_index(tsa_raw_data_, tsa_raw_size_);
+      tsa_index_data index = build_tsa_index(tsa_raw_data_, tsa_raw_size_, true);
       tsa_logical_stream_ = std::move(index.logical_stream);
       tsa_event_index_ = std::move(index.events);
       number_of_samples_ = static_cast<unsigned long int>(tsa_event_index_.size());
