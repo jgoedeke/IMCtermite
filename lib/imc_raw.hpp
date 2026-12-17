@@ -6,6 +6,7 @@
 #include <fstream>
 #include <filesystem>
 #include <iostream>
+#include <stdexcept>
 
 #include "imc_buffer.hpp"
 #include "imc_key.hpp"
@@ -42,6 +43,17 @@ namespace imc
     std::vector<double> yvalues;
     unsigned long int start = 0;
     unsigned long int count = 0;
+  };
+
+  struct numeric_event_sample_chunk
+  {
+    unsigned long int event_index = 0;
+    unsigned long int sample_start = 0;
+    unsigned long int event_sample_count = 0;
+    double timestamp = 0.0;
+    double xstart = 0.0;
+    double xstepwidth = 1.0;
+    std::vector<double> yvalues;
   };
 
   class raw
@@ -141,6 +153,40 @@ namespace imc
         std::vector<double> yvalues = read_numeric_values(event.start, event.count);
         chunk.yvalues.insert(chunk.yvalues.end(), yvalues.begin(), yvalues.end());
       }
+      return chunk;
+    }
+
+    template<typename ReadNumericFn, typename ReadNumericValuesFn>
+    static numeric_event_sample_chunk build_numeric_event_sample_chunk(
+      unsigned long int event_index,
+      unsigned long int sample_start,
+      unsigned long int sample_count,
+      ReadNumericFn&& read_numeric,
+      ReadNumericValuesFn&& read_numeric_values)
+    {
+      numeric_event_sample_chunk chunk;
+      chunk.event_index = event_index;
+      chunk.sample_start = sample_start;
+
+      std::vector<imc::numeric_event_descriptor> events = read_numeric(event_index, 1);
+      if ( events.empty() )
+      {
+        throw std::out_of_range("numeric event index is out of range");
+      }
+
+      const imc::numeric_event_descriptor& event = events.front();
+      if ( sample_start > event.count )
+      {
+        throw std::out_of_range("numeric event sample start is out of range");
+      }
+
+      chunk.event_sample_count = event.count;
+      chunk.timestamp = event.timestamp;
+      chunk.xstart = event.xstart + static_cast<double>(sample_start) * event.xstepwidth;
+      chunk.xstepwidth = event.xstepwidth;
+      const unsigned long int available = event.count - sample_start;
+      const unsigned long int actual_count = (std::min)(available, sample_count);
+      chunk.yvalues = read_numeric_values(event.start + sample_start, actual_count);
       return chunk;
     }
 
@@ -474,6 +520,16 @@ namespace imc
       return imc2_dataset_.get_channel_ref(uuid).is_event_channel();
     }
 
+    bool is_numeric_event_channel(std::string uuid)
+    {
+      if ( format_ == file_format::imc3 )
+      {
+        return imc3_dataset_.get_channel(uuid).is_numeric_event_channel();
+      }
+
+      return imc2_dataset_.get_channel_ref(uuid).is_numeric_event_channel();
+    }
+
     // read a chunk of channel data
     channel_chunk read_channel_chunk(std::string uuid, unsigned long int start, unsigned long int count, bool include_x, bool raw_mode)
     {
@@ -554,6 +610,43 @@ namespace imc
         [&](unsigned long int event_start, unsigned long int event_count) { return channel.read_numeric_events(event_start, event_count); },
         [&](unsigned long int event_start, unsigned long int event_count) { return channel.read_numeric_event_y_values(event_start, event_count); },
         channel.is_tsa_channel()
+      );
+    }
+
+    numeric_event_sample_chunk read_numeric_event_sample_chunk(std::string uuid,
+                                                               unsigned long int event_index,
+                                                               unsigned long int sample_start,
+                                                               unsigned long int sample_count)
+    {
+      if ( format_ == file_format::imc3 )
+      {
+        const imc::imc3::channel& channel = imc3_dataset_.get_channel(uuid);
+        if ( !channel.is_numeric_event_channel() )
+        {
+          throw std::runtime_error("channel is not a numeric event channel");
+        }
+
+        return build_numeric_event_sample_chunk(
+          event_index,
+          sample_start,
+          sample_count,
+          [&](unsigned long int event_start, unsigned long int event_count) { return channel.read_numeric_events(event_start, event_count); },
+          [&](unsigned long int value_start, unsigned long int value_count) { return channel.read_numeric_event_y_values(value_start, value_count); }
+        );
+      }
+
+      imc::channel& channel = imc2_dataset_.get_channel_ref(uuid);
+      if ( !channel.is_numeric_event_channel() )
+      {
+        throw std::runtime_error("channel is not a numeric event channel");
+      }
+
+      return build_numeric_event_sample_chunk(
+        event_index,
+        sample_start,
+        sample_count,
+        [&](unsigned long int event_start, unsigned long int event_count) { return channel.read_numeric_events(event_start, event_count); },
+        [&](unsigned long int value_start, unsigned long int value_count) { return channel.read_numeric_event_y_values(value_start, value_count); }
       );
     }
 

@@ -98,6 +98,15 @@ cdef extern from "imc_raw.hpp" namespace "imc":
     unsigned long int start
     unsigned long int count
 
+  cdef struct numeric_event_sample_chunk:
+    unsigned long int event_index
+    unsigned long int sample_start
+    unsigned long int event_sample_count
+    double timestamp
+    double xstart
+    double xstepwidth
+    vector[double] yvalues
+
   cdef struct channel_chunk:
     vector[unsigned char] x_bytes
     vector[unsigned char] y_bytes
@@ -135,6 +144,7 @@ cdef extern from "imc_raw.hpp" namespace "imc":
 
     # identify whether a channel uses any event-native representation
     bool is_event_channel(string uuid) except +
+    bool is_numeric_event_channel(string uuid) except +
 
     # read a chunk of channel data
     channel_chunk read_channel_chunk(string uuid, unsigned long int start, unsigned long int count, bool include_x, bool raw_mode) except +
@@ -144,6 +154,9 @@ cdef extern from "imc_raw.hpp" namespace "imc":
 
     # read a chunk of TSA event payloads
     channel_event_chunk read_channel_event_chunk(string uuid, unsigned long int start, unsigned long int count) except +
+
+    # read a sample chunk from a numeric event
+    numeric_event_sample_chunk read_numeric_event_sample_chunk(string uuid, unsigned long int event_index, unsigned long int sample_start, unsigned long int sample_count) except +
 
     # print single channel/all channels
     void print_channel(string channeluuid, string outputdir, char delimiter, unsigned long int chunk_size) except +

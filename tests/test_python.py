@@ -1008,12 +1008,17 @@ class TestTSASupport:
         imc = ImcTermite(sample)
         channel = imc.get_channels(include_data=False)[0]
         events = imc.get_channel_events(channel["uuid"])["events"]
+        sample_chunks = list(imc.iter_numeric_event_samples(channel["uuid"], chunk_samples=1))
 
         assert channel["channel_type"] == "event"
         assert len(events) == imc.get_channel_length(channel["uuid"]) == 2
         assert len(events[0]["y"]) == 1
         assert len(events[1]["x"]) == len(events[1]["y"]) == 0
         assert events[1]["timestamp"] == events[0]["timestamp"]
+        assert [chunk["event_index"] for chunk in sample_chunks] == [0, 1]
+        assert [chunk["sample_start"] for chunk in sample_chunks] == [0, 0]
+        assert [len(chunk["y"]) for chunk in sample_chunks] == [1, 0]
+        assert sample_chunks[1]["event_sample_count"] == 0
 
     @pytest.mark.parametrize("sample_name,expected_groups,expected_event_counts", MULTI_CHANNEL_NUMERIC_EVENT_SAMPLES)
     def test_imc_multiple_numeric_event_channels_stay_separate(self, sample_name, expected_groups, expected_event_counts):
