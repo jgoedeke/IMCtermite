@@ -909,9 +909,20 @@ class TestTSASupport:
         events = imc.get_channel_events(channels[0]["uuid"])["events"]
         assert len(events) == 1
         assert len(events[0]["y"]) == 1
-        assert events[0]["xstart"] == 0.0
-        assert events[0]["xstepwidth"] == 1.0
-        assert_exact_allclose(events[0]["x"], np.array([0.0]))
+        assert events[0]["xstart"] == -1.0
+        assert events[0]["xstepwidth"] == 0.25
+        assert_exact_allclose(events[0]["x"], np.array([-1.0]))
+
+    @pytest.mark.parametrize("format_name", ["imc2", "imc3"])
+    def test_numeric_events_use_channel_step_and_event_start(self, format_name):
+        sample = require_sample(EVENTS_DIR / f"{format_name}_event_numeric_many_small_events.dat")
+        parser = ImcTermite(sample)
+        channel, = parser.get_channels_metadata()
+        events = parser.get_channel_events(channel.uuid)["events"]
+
+        assert events[0]["xstepwidth"] == 0.002
+        assert_exact_allclose(events[0]["x"], np.array([0.1, 0.102, 0.104]))
+        assert_exact_allclose(events[1]["x"], np.array([0.2, 0.202, 0.204, 0.206]))
 
     def test_imc2_numeric_event_preserves_trailing_zero_sample_event(self, tmp_path):
         source = require_sample(EVENTS_DIR / "imc2_event_numeric_single_minimal.dat")

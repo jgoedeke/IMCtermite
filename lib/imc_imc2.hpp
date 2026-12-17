@@ -7,6 +7,7 @@
 #include <iostream>
 #include <map>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "imc_block.hpp"
@@ -215,7 +216,7 @@ namespace imc
         );
       }
 
-      unsigned long int numeric_event_count(const imc::channel& channel)
+      std::pair<unsigned long int, unsigned long int> numeric_event_layout(const imc::channel& channel)
       {
         auto cv_block = mapblocks_.find(channel.chnenv_.Cvuuid_);
         if ( cv_block == mapblocks_.end() )
@@ -224,11 +225,14 @@ namespace imc
         }
 
         std::vector<imc::parameter>& parameters = cv_block->second.get_parameters();
-        if ( parameters.size() < 7 )
+        if ( parameters.size() < 9 )
         {
           throw std::runtime_error("invalid IMC2 numeric event metadata: incomplete Cv block");
         }
-        return std::stoul(imc::get_parameter(buffer_, &parameters[6]));
+        return {
+          std::stoul(imc::get_parameter(buffer_, &parameters[6])),
+          std::stoul(imc::get_parameter(buffer_, &parameters[8]))
+        };
       }
 
       void finalize_numeric_event_channels()
@@ -276,7 +280,7 @@ namespace imc
           unsigned long int channel_total_samples = channel_ptr->ybuffer_size_ / static_cast<unsigned long int>(channel_ptr->ysignbits_ / 8);
           std::vector<imc::numeric_event_descriptor> channel_events;
           unsigned long int accumulated = 0;
-          unsigned long int channel_event_count = numeric_event_count(*channel_ptr);
+          const auto [channel_event_count, valid_cd] = numeric_event_layout(*channel_ptr);
 
           for ( unsigned long int event_index = 0; event_index < channel_event_count; ++event_index )
           {
@@ -292,6 +296,7 @@ namespace imc
             }
 
             descriptor.start -= event_sample_base;
+            descriptor.apply_time_base(valid_cd, channel_ptr->xstart_, channel_ptr->xstepwidth_);
             channel_events.push_back(descriptor);
             accumulated += descriptor.count;
             if ( accumulated > channel_total_samples )

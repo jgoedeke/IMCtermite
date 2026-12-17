@@ -333,6 +333,7 @@ namespace imc
       bool numeric_event_channel_ = false;
       unsigned long int numeric_event_total_samples_ = 0;
       unsigned long int numeric_event_expected_count_ = 0;
+      uint8_t numeric_event_valid_cd_ = 0x03U; // Use both event fields when Cw1 is absent.
 
       bool is_tsa_channel() const
       {
@@ -1353,6 +1354,10 @@ namespace imc
         {
           throw std::runtime_error("invalid IMC3 numeric event index: event count does not match |Cw1 metadata");
         }
+        for ( auto& event : chn.numeric_event_index_ )
+        {
+          event.apply_time_base(chn.numeric_event_valid_cd_, chn.xstart_, chn.xstepwidth_);
+        }
       }
 
       bool try_load_inline_numeric_event_descriptors(const unsigned char* data,
@@ -1617,12 +1622,15 @@ namespace imc
           throw std::runtime_error("unsupported IMC3 previous-samples layout: partially shared channels with envelopes are not implemented");
         }
 
-        uint32_t numeric_event_expected_count = 0;
+        channel chn;
         if ( is_numeric_event && peek_u32(data, size, offset, "optional Cw1 key") == key_cw1 )
         {
           (void)read_u32(data, size, offset, "Cw1 key");
-          numeric_event_expected_count = read_u32(data, size, offset, "Cw1 event count");
-          (void)read_u32(data, size, offset, "Cw1 flags");
+          chn.numeric_event_expected_count_ = read_u32(data, size, offset, "Cw1 event count");
+          (void)read_u8(data, size, offset, "Cw1 ValidNT");
+          chn.numeric_event_valid_cd_ = read_u8(data, size, offset, "Cw1 ValidCD");
+          (void)read_u8(data, size, offset, "Cw1 ValidCR1");
+          (void)read_u8(data, size, offset, "Cw1 ValidCR2");
         }
 
         if ( peek_u32(data, size, offset, "optional CZ1 key") == key_cz1 )
@@ -1681,7 +1689,6 @@ namespace imc
           }
         }
 
-        channel chn;
         chn.uuid_ = std::to_string(index_channel);
         chn.name_ = name;
         chn.comment_ = comment;
@@ -1692,7 +1699,6 @@ namespace imc
         chn.text_.clear();
         chn.properties_ = std::move(channel_properties);
         chn.numeric_event_channel_ = is_numeric_event;
-        chn.numeric_event_expected_count_ = numeric_event_expected_count;
         chn.group_index_ = group_index;
         if ( groups_.count(group_index) == 1 )
         {
