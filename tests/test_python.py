@@ -198,6 +198,16 @@ class TestChannelListing:
         assert [channel['group']['name'] for channel in channels] == ['kanal1', 'kanal2', 'E06_6_121']
         assert [int(channel['uuid']) for channel in channels] == sorted(int(channel['uuid']) for channel in channels)
 
+    @pytest.mark.parametrize("format_name", ["imc2", "imc3"])
+    def test_xy_units_come_from_the_stored_components(self, format_name):
+        sample = require_sample(SAMPLES_DIR / "components" / f"{format_name}_component_payload_6byte.dat")
+        parser = ImcTermite(sample)
+        xy = next(channel for channel in parser.get_channels_metadata() if channel.dimension == 2)
+        legacy = next(channel for channel in parser.get_channels(False) if channel["uuid"] == xy.uuid)
+
+        assert (xy.x_unit, xy.y_unit) == ("s", "count")
+        assert (legacy["xunit"], legacy["yunit"]) == ("s", "count")
+
     @pytest.mark.parametrize(
         "sample_path",
         [
@@ -652,6 +662,30 @@ class TestTSASupport:
         assert imc2_channel["textdata"] == imc3_channel["textdata"] == ["hello", "0123456789"]
         assert_exact_allclose(imc2_channel["xdata"], imc3_channel["xdata"])
 
+    @pytest.mark.parametrize("tail_bytes", [4, 8])
+    def test_imc2_tsa_preserves_complete_samples_before_partial_tail(self, tmp_path, tail_bytes, capfd):
+        source = require_sample(TSA_DIR / "imc2_TsaChannel.dat")
+        block = TestChannelStateRegression._block
+        header = source.read_bytes().split(b"|CS,")[0]
+        payload = struct.pack("<HH", 0, 4)
+        for tick in range(1, 17):
+            payload += struct.pack("<HHI4s", 12, tick, 0, b"TEST")
+        payload += struct.pack("<HHI", 12, 17, 0)[:tail_bytes]
+        header = header.replace(
+            block("Cb", "1,0,1,1,0,40,0,40,1,0,0,"),
+            block("Cb", f"1,0,1,1,0,{len(payload)},0,{len(payload)},1,0,0,"),
+        )
+        sample = tmp_path / "imc2_tsa_partial_tail.dat"
+        sample.write_bytes(header + block("CS", b"1," + payload))
+
+        parser = ImcTermite(sample)
+        channel, = parser.get_channels_metadata()
+        assert channel.sample_count == 16
+        assert f"incomplete final TSA sample ({tail_bytes} of 12 bytes)" in capfd.readouterr().err
+        events = parser.get_channel_events(channel.uuid)
+        assert events["texts"] == ["TEST"] * 16
+        assert_exact_allclose(events["timestamps"], np.arange(1, 17) * 0.001)
+
     def test_tsa_payload_without_sample_boundary_has_no_events(self, tmp_path):
         # Synch_Next of the first cluster points at the end of the payload: every
         # byte belongs to a sample that started before the recording window.
@@ -684,6 +718,30 @@ class TestTSASupport:
                                         block("CS", b"1," + struct.pack("<HH", 0, len(payload) + 4) + stale)))
         with pytest.raises(RuntimeError, match="initial sample offset exceeds"):
             ImcTermite(invalid)
+
+    @pytest.mark.parametrize("first_boundary", [512, 544, 1056])
+    def test_tsa_first_boundary_counts_physical_sync_headers(self, tmp_path, first_boundary):
+        source = require_sample(TSA_DIR / "imc2_TsaChannel.dat")
+        block = TestChannelStateRegression._block
+        header, records = source.read_bytes().split(b"|CS,1,42,1,")
+        prefix = bytearray(first_boundary)
+        for start in range(0, first_boundary, 512):
+            struct.pack_into("<HH", prefix, start, 0, first_boundary - start)
+        if first_boundary % 512 == 0:
+            prefix += struct.pack("<HH", 0, 4)
+        payload = prefix + records[4:-1]
+        header = header.replace(
+            block("Cb", "1,0,1,1,0,40,0,40,1,0,0,"),
+            block("Cb", f"1,0,1,1,0,{len(payload)},0,{len(payload)},1,0,0,"),
+        )
+        sample = tmp_path / "imc2_tsa_multicluster_start.dat"
+        sample.write_bytes(header + block("CS", b"1," + payload))
+
+        parser = ImcTermite(sample)
+        channel, = parser.get_channels_metadata()
+        events = parser.get_channel_events(channel.uuid)
+        assert events["texts"] == ["hello", "0123456789"]
+        assert_exact_allclose(events["timestamps"], np.array([20.0, 40.0]))
 
     @pytest.mark.parametrize(
         "sample_name,expected_name,expected_length,expected_x_first,expected_text_first,expected_x_last,expected_text_last",
@@ -1097,6 +1155,29 @@ class TestChannelStateRegression:
         assert channel["xdata"] == []
         assert channel["ydata"] == []
         assert list(parser.iter_channel_numpy(channel["uuid"])) == []
+
+    def test_imc2_digital_word_preserves_named_bits(self, tmp_path):
+        raw = self._block("CF", "1", version=2) + self._block("CK", "1,1")
+        raw += self._block("CG", "1,1,1")
+        raw += self._block("CD", "1,1,1,s,0,0,0")
+        raw += self._block("CC", "1,2")
+        raw += self._block("CP", "1,2,11,16,0,0,1,0")
+        raw += self._block("CN", "0,0,1,5,Ready,3,low")
+        raw += self._block("CN", "0,0,16,4,Busy,4,high")
+        raw += self._block("Cb", "1,0,1,1,0,8,0,8,1,0,0,")
+        raw += self._block("CS", b"1," + struct.pack("<4H", 0, 1, 32768, 32769))
+        sample = tmp_path / "digital_word.dat"
+        sample.write_bytes(raw)
+
+        parser = ImcTermite(sample)
+        channel, = parser.get_channels_metadata()
+        assert [(bit.index, bit.name, bit.comment) for bit in channel.digital_bits] == [
+            (1, "Ready", "low"), (16, "Busy", "high"),
+        ]
+        assert parser.get_channel_metadata(channel.uuid).digital_bits == channel.digital_bits
+        assert parser.get_channels(False)[0]["name"] == "Busy"
+        words = parser.get_channel_data(channel.uuid, mode="raw")["y"]
+        np.testing.assert_array_equal(words, [0, 1, 32768, 32769])
 
     def test_missing_channel_trigger_preserves_event_timestamps(self, tmp_path):
         raw = self._block("CF", "1", version=2) + self._block("CK", "1,1")

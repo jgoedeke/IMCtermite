@@ -9,6 +9,7 @@
 #include "imc_metadata.hpp"
 #include "imc_payload.hpp"
 #include <functional>
+#include <iostream>
 #include <sstream>
 #include <cctype>
 #include <math.h>
@@ -300,7 +301,8 @@ namespace imc
   inline bool try_parse_tsa_logical_stream(const unsigned char* data,
                                            size_t size,
                                            std::vector<tsa_event_descriptor>& events,
-                                           std::string* failure = nullptr)
+                                           std::string* failure = nullptr,
+                                           bool allow_partial_tail = false)
   {
     events.clear();
     size_t cursor = 0;
@@ -327,6 +329,13 @@ namespace imc
       size_t padded_length = (length + 3U) & ~static_cast<size_t>(3U);
       if ( cursor + padded_length > size )
       {
+        // A recording can stop mid-record. Do not reinterpret a synchronized prefix as a leading fragment.
+        if ( allow_partial_tail && !events.empty() && length <= 0x3fffU && (size - cursor) % 4 == 0 )
+        {
+          std::cerr << "WARNING: ignoring incomplete final TSA sample ("
+                    << size - cursor << " of " << padded_length << " bytes)\n";
+          return true;
+        }
         if ( failure != nullptr ) *failure = "invalid TSA payload: truncated sample";
         return false;
       }
@@ -343,11 +352,16 @@ namespace imc
     return true;
   }
 
-  inline tsa_index_data build_tsa_index(const unsigned char* data, size_t size)
+  inline tsa_index_data build_tsa_index(const unsigned char* data, size_t size, bool allow_partial_tail = false)
   {
     tsa_index_data index;
     index.logical_stream.reserve(size);
-    size_t initial_logical_skip = 0;
+    // Synch_Next counts physical bytes, including every intervening sync header.
+    const size_t first_sample_offset = size >= 4 ? read_tsa_u16(data + 2) : 0;
+    if ( first_sample_offset > size )
+    {
+      throw std::runtime_error("invalid TSA payload: initial sample offset exceeds physical stream");
+    }
 
     for ( size_t cluster_start = 0; cluster_start < size; cluster_start += 512 )
     {
@@ -358,11 +372,6 @@ namespace imc
       }
 
       uint16_t synch_last = read_tsa_u16(data + cluster_start);
-      uint16_t first_sample_offset = read_tsa_u16(data + cluster_start + 2);
-      if ( cluster_start == 0 && first_sample_offset >= 4 )
-      {
-        initial_logical_skip = static_cast<size_t>(first_sample_offset - 4U);
-      }
       if ( synch_last > index.logical_stream.size() )
       {
         index.logical_stream.clear();
@@ -373,19 +382,11 @@ namespace imc
       }
 
       size_t cluster_end = (std::min)(cluster_start + static_cast<size_t>(512), size);
-      index.logical_stream.insert(index.logical_stream.end(), data + cluster_start + 4, data + cluster_end);
-    }
-
-    if ( initial_logical_skip > 0 )
-    {
-      if ( initial_logical_skip > index.logical_stream.size() )
+      const size_t begin = (std::max)(cluster_start + 4, first_sample_offset);
+      if ( begin < cluster_end )
       {
-        throw std::runtime_error("invalid TSA payload: initial sample offset exceeds logical stream");
+        index.logical_stream.insert(index.logical_stream.end(), data + begin, data + cluster_end);
       }
-      index.logical_stream.erase(
-        index.logical_stream.begin(),
-        index.logical_stream.begin() + static_cast<std::ptrdiff_t>(initial_logical_skip)
-      );
     }
 
     std::string parse_failure;
@@ -393,7 +394,8 @@ namespace imc
       index.logical_stream.data(),
       index.logical_stream.size(),
       index.events,
-      &parse_failure
+      &parse_failure,
+      allow_partial_tail && first_sample_offset >= 4 && first_sample_offset % 4 == 0
     ) )
     {
       return index;
@@ -597,6 +599,7 @@ namespace imc
     // channel types
     std::string CBuuid_, CGuuid_, CIuuid_, CTuuid_;
     std::string CNuuid_, CDuuid_, NTuuid_;
+    std::vector<std::string> previous_CNuuids_;
     std::string CSuuid_;
     std::string CVuuid_, Cvuuid_;
     std::vector<std::string> Npuuids_;
@@ -616,6 +619,7 @@ namespace imc
       CIuuid_.clear();
       CTuuid_.clear();
       CNuuid_.clear();
+      previous_CNuuids_.clear();
       CDuuid_.clear();
       NTuuid_.clear();
       CSuuid_.clear();
@@ -888,6 +892,7 @@ namespace imc
     std::string name_, comment_;
     std::string origin_, origin_comment_, text_;
     std::vector<property_metadata> properties_;
+    std::vector<digital_bit_metadata> digital_bits_;
     bool has_trigger_time_ = true;
     std::chrono::system_clock::time_point trigger_time_, absolute_trigger_time_;
     double trigger_time_frac_secs_;
@@ -1098,7 +1103,7 @@ namespace imc
         if (chnenv_.compenv2_.NTuuid_.empty()) chnenv_.compenv2_.NTuuid_ = chnenv_.NTuuid_;
         if (chnenv_.compenv2_.CDuuid_.empty()) chnenv_.compenv2_.CDuuid_ = chnenv_.CDuuid_;
 
-        // comp_group1 contains x-data, comp_group2 contains y-data
+        // XY stores Y in the first component and X in the second.
         component_group comp_group1(chnenv_.compenv1_, blocks_, buffer_);
         component_group comp_group2(chnenv_.compenv2_, blocks_, buffer_);
         dimension_ = 2;
@@ -1122,6 +1127,7 @@ namespace imc
         {
           xfactor_ = comp_group2.CR_.factor_;
           xoffset_ = comp_group2.CR_.offset_;
+          xunit_ = comp_group2.CR_.unit_;
         }
         else
         {
@@ -1132,6 +1138,7 @@ namespace imc
         {
           yfactor_ = comp_group1.CR_.factor_;
           yoffset_ = comp_group1.CR_.offset_;
+          yunit_ = comp_group1.CR_.unit_;
         }
         else
         {
@@ -1150,6 +1157,24 @@ namespace imc
       else
       {
         // no datafield
+      }
+
+      if ( ydatatp_ == numtype::two_byte_word_digital )
+      {
+        auto add_bit = [&](const imc::channelobj& bit)
+        {
+          if ( bit.index_bit_ != 0 )
+          {
+            digital_bits_.push_back({1, bit.index_bit_, bit.group_index_, bit.name_, bit.comment_});
+          }
+        };
+        for ( const auto& uuid : chnenv_.previous_CNuuids_ )
+        {
+          imc::channelobj bit;
+          bit.parse(buffer_, blocks_->at(uuid).get_parameters());
+          add_bit(bit);
+        }
+        add_bit(CN_);
       }
 
       // start converting binary buffer to imc::datatype
@@ -1276,6 +1301,7 @@ namespace imc
       result.y_factor = yfactor_;
       result.y_offset = yoffset_;
       result.properties = properties_;
+      result.digital_bits = digital_bits_;
       return result;
     }
 
@@ -1497,7 +1523,7 @@ namespace imc
 
       ensure_tsa_raw_payload();
 
-      tsa_index_data index = build_tsa_index(tsa_raw_data_, tsa_raw_size_);
+      tsa_index_data index = build_tsa_index(tsa_raw_data_, tsa_raw_size_, true);
       tsa_logical_stream_ = std::move(index.logical_stream);
       tsa_event_index_ = std::move(index.events);
       number_of_samples_ = static_cast<unsigned long int>(tsa_event_index_.size());
@@ -1983,6 +2009,11 @@ namespace imc
         conv.convert(xunit_);
         conv.convert(group_name_);
         conv.convert(group_comment_);
+        for ( auto& bit : digital_bits_ )
+        {
+          conv.convert(bit.name);
+          conv.convert(bit.comment);
+        }
       }
     }
 

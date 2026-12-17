@@ -413,7 +413,7 @@ namespace imc
   struct channelobj
   {
     unsigned long int group_index_;  // corresponds to group-index in CB key
-    bool index_bit_;                 // true =  1: digital, false = 0: analog
+    unsigned long int index_bit_ = 0; // 0 for analog, 1 (LSB) through 16 (MSB) for digital
     std::string name_;
     std::string comment_;
 
@@ -422,7 +422,7 @@ namespace imc
     {
       if ( parameters.size() < 9 ) throw std::runtime_error("invalid number of parameters in CN");
       group_index_ = std::stoul(get_parameter(buffer,&parameters[2]));
-      index_bit_ = (get_parameter(buffer,&parameters[4]) == std::string("1"));
+      index_bit_ = std::stoul(get_parameter(buffer,&parameters[4]));
       name_ = get_parameter(buffer,&parameters[6]);
       comment_ = get_parameter(buffer,&parameters[8]);
     }

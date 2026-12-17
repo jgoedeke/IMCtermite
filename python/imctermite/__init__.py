@@ -76,11 +76,24 @@ class TextObjectMetadata:
 
 
 @dataclass(frozen=True, slots=True)
+class DigitalBitMetadata:
+    """One IMC2 digital word label, indexed from 1 (LSB) to 16 (MSB)."""
+
+    schema_version: int
+    index: int
+    group_index: int
+    name: str
+    comment: str
+
+
+@dataclass(frozen=True, slots=True)
 class ChannelMetadata:
     """Format-neutral channel metadata without sample payloads.
 
     Trigger times are None when no channel trigger is recorded. Individual
     numeric events can still have absolute timestamps in get_channel_events().
+    For IMC2 digital words, digital_bits lists the source bit labels in file
+    order. Samples remain packed; bit i has mask ``1 << (i - 1)``.
     """
 
     schema_version: int
@@ -117,6 +130,13 @@ class ChannelMetadata:
     y_factor: float
     y_offset: float
     properties: tuple[PropertyMetadata, ...]
+    digital_bits: tuple[DigitalBitMetadata, ...] = ()
+
+
+def _channel_metadata(metadata: dict[str, Any]) -> ChannelMetadata:
+    metadata["properties"] = tuple(PropertyMetadata(**prop) for prop in metadata["properties"])
+    metadata["digital_bits"] = tuple(DigitalBitMetadata(**bit) for bit in metadata["digital_bits"])
+    return ChannelMetadata(**metadata)
 
 
 class ChannelNumpyChunk(TypedDict):
@@ -278,18 +298,12 @@ class ImcTermite:
         value exposed by the legacy dictionary API.
         """
 
-        metadata = self._native.get_channel_metadata(channeluuid)
-        metadata["properties"] = tuple(PropertyMetadata(**property) for property in metadata["properties"])
-        return ChannelMetadata(**metadata)
+        return _channel_metadata(self._native.get_channel_metadata(channeluuid))
 
     def get_channels_metadata(self) -> list[ChannelMetadata]:
         """Return typed metadata for all channels in file order."""
 
-        result = []
-        for metadata in self._native.get_channels_metadata():
-            metadata["properties"] = tuple(PropertyMetadata(**property) for property in metadata["properties"])
-            result.append(ChannelMetadata(**metadata))
-        return result
+        return [_channel_metadata(metadata) for metadata in self._native.get_channels_metadata()]
 
     def get_file_metadata(self) -> FileMetadata:
         """Return file-level producer, comment, language, and codepage metadata."""
@@ -527,6 +541,7 @@ def get_codepage(chn: bytes) -> str:
 
 __all__ = [
     "ChannelMetadata",
+    "DigitalBitMetadata",
     "FileMetadata",
     "GroupMetadata",
     "ImcTermite",
