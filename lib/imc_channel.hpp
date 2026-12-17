@@ -1494,6 +1494,9 @@ namespace imc
       tsa_logical_stream_ = std::move(index.logical_stream);
       tsa_event_index_ = std::move(index.events);
       number_of_samples_ = static_cast<unsigned long int>(tsa_event_index_.size());
+      int prec_step = (xfactor_ > 0 ) ? (int)ceil(fabs(log10(xfactor_))) : 10;
+      int prec_start = (fabs(xoffset_) > 0 && fabs(xoffset_) < 1.0) ? (int)ceil(fabs(log10(fabs(xoffset_)))) : 0;
+      xprec_ = (std::max)(prec_step, prec_start);
       tsa_index_built_ = true;
     }
 
@@ -1524,9 +1527,6 @@ namespace imc
         xdata_.push_back(imc::datatype(event.timestamp));
         textdata_.push_back(event.text);
       }
-      int prec_step = (xfactor_ > 0 ) ? (int)ceil(fabs(log10(xfactor_))) : 10;
-      int prec_start = (fabs(xoffset_) > 0 && fabs(xoffset_) < 1.0) ? (int)ceil(fabs(log10(fabs(xoffset_)))) : 0;
-      xprec_ = (std::max)(prec_step, prec_start);
       tsa_loaded_ = true;
     }
 
@@ -1626,7 +1626,7 @@ namespace imc
       {
         unsigned long int buffstrt = prms[3].begin();
         set_tsa_raw_payload(buffer_ + buffstrt + ybuffer_offset_ + 1, static_cast<unsigned long int>(yCSbuffer_size));
-        ensure_tsa_loaded();
+        ensure_tsa_index();
         return;
       }
 

@@ -27,6 +27,7 @@ from tests.sample_manifest import (
     SUPPORTED_IMC2_NUMERIC_EVENT_SAMPLES,
     SUPPORTED_IMC3_NUMERIC_EVENT_SAMPLES,
     SUPPORTED_TSA_EVENT_SAMPLE_NAMES,
+    SUPPORTED_TSA_EVENT_SAMPLES,
     TSA_DIR,
     imc2_shared_packed_buffer,
 )
@@ -40,7 +41,9 @@ except ImportError:
 CPP_PROBE_SOURCE = textwrap.dedent(
     """
     #include <cstdint>
+    #include <fstream>
     #include <iomanip>
+    #include <iterator>
     #include <iostream>
     #include <string>
     #include <type_traits>
@@ -324,6 +327,27 @@ CPP_PROBE_SOURCE = textwrap.dedent(
             imc::raw raw(argv[2]);
             imc::channel channel = raw.get_channel(argv[3]);
             std::cout << channel.get_json(true);
+            return 0;
+        }
+
+        if ( command == "imc2_tsa_open_state_json" )
+        {
+            if ( argc != 4 )
+            {
+                return 2;
+            }
+
+            std::ifstream input(argv[2], std::ios::binary);
+            std::vector<unsigned char> buffer((std::istreambuf_iterator<char>(input)), std::istreambuf_iterator<char>());
+            imc::imc2::dataset dataset;
+            dataset.parse(argv[2], buffer.data(), buffer.size());
+            imc::channel& channel = dataset.get_channel_ref(argv[3]);
+            std::cout << R"({"opened":{"loaded":)" << channel.tsa_loaded_
+                      << R"(,"texts":)" << channel.textdata_.size()
+                      << R"(,"samples":)" << channel.number_of_samples_ << "}";
+            channel.read_tsa_events(0, 1);
+            std::cout << R"(,"after_read":{"loaded":)" << channel.tsa_loaded_
+                      << R"(,"texts":)" << channel.textdata_.size() << "}}";
             return 0;
         }
 
@@ -1022,6 +1046,19 @@ class TestCppFacade:
 
         assert cpp_events["texts"] == python_events["texts"]
         assert_exact_allclose(cpp_events["timestamps"], python_events["timestamps"])
+
+    @pytest.mark.parametrize(
+        ("sample_name", "expected_count"),
+        [sample for sample in SUPPORTED_TSA_EVENT_SAMPLES if sample[0].startswith("imc2_")],
+    )
+    def test_imc2_tsa_open_does_not_materialize_events(self, sample_name, expected_count, cpp_probe_binary):
+        sample = require_sample(TSA_DIR / sample_name)
+        uuid = ImcTermite(str(sample).encode()).get_channels_metadata()[0].uuid
+
+        state = json.loads(_run_cpp_probe(cpp_probe_binary, ["imc2_tsa_open_state_json", str(sample), uuid]))
+
+        assert state["opened"] == {"loaded": 0, "texts": 0, "samples": expected_count}
+        assert state["after_read"] == {"loaded": 0, "texts": 0}
 
     @pytest.mark.parametrize("sample_name", SUPPORTED_TSA_EVENT_SAMPLE_NAMES)
     def test_tsa_read_channel_event_chunk_matches_python(self, sample_name, cpp_probe_binary):
