@@ -192,6 +192,19 @@ class NumericChannelEvent(TypedDict, total=False):
     y: npt.NDArray[np.float64]
 
 
+class NumericEventSampleChunk(TypedDict, total=False):
+    """One bounded sample chunk from a numeric event."""
+
+    event_index: int
+    sample_start: int
+    event_sample_count: int
+    timestamp: float
+    xstart: float
+    xstepwidth: float
+    x: npt.NDArray[np.float64]
+    y: npt.NDArray[np.float64]
+
+
 class ChannelNumericEventData(TypedDict):
     """Return value of event-native APIs for numeric multi-event channels."""
 
@@ -380,6 +393,8 @@ class ImcTermite:
             multi-event channels return `events` with per-event sample arrays.
 
         Note:
+            Numeric-event samples are returned as complete per-event arrays.
+            Use `iter_numeric_event_samples()` for bounded-memory access.
             This method is only valid for event channels and raises
             `RuntimeError` for plain numeric channels.
         """
@@ -409,6 +424,8 @@ class ImcTermite:
             chunks expose `events` with per-event sample arrays.
 
         Note:
+            Numeric-event chunks materialize whole events; use
+            `iter_numeric_event_samples()` to bound memory for large events.
             This method is only valid for event channels and raises
             `RuntimeError` for plain numeric channels.
         """
@@ -419,6 +436,37 @@ class ImcTermite:
                 channeluuid,
                 include_timestamps=include_timestamps,
                 chunk_rows=chunk_rows,
+                start_index=start_index,
+            ),
+        )
+
+    def iter_numeric_event_samples(
+        self,
+        channeluuid: str | bytes,
+        include_timestamps: bool = True,
+        chunk_samples: int = 1_000_000,
+        start_index: int = 0,
+    ) -> Iterator[NumericEventSampleChunk]:
+        """Iterate numeric-event samples without materializing whole events.
+
+        Args:
+            channeluuid: Numeric-event channel UUID.
+            include_timestamps: Include each event's timestamp in its chunks.
+            chunk_samples: Maximum number of samples per yielded chunk.
+            start_index: Start reading at this event index.
+
+        Yields:
+            Chunks with event/sample offsets, event sample count, x/y arrays,
+            and optional timestamps. `xstart` is the x-value of the first
+            sample in that chunk.
+        """
+
+        return cast(
+            Iterator[NumericEventSampleChunk],
+            self._native.iter_numeric_event_samples(
+                channeluuid,
+                include_timestamps=include_timestamps,
+                chunk_samples=chunk_samples,
                 start_index=start_index,
             ),
         )

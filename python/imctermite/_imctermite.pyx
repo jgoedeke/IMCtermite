@@ -1,7 +1,7 @@
 # distutils: language = c++
 # cython: language_level = 3
 
-from imctermite._native cimport channel_chunk, channel_event_chunk, channel_events, channel_metadata, cppimctermite, file_metadata, group_metadata, property_metadata, text_object_metadata
+from imctermite._native cimport channel_chunk, channel_event_chunk, channel_events, channel_metadata, cppimctermite, file_metadata, group_metadata, numeric_event_sample_chunk, property_metadata, text_object_metadata
 
 cimport numpy as cnp
 import numpy as np
@@ -354,6 +354,64 @@ cdef class imctermite:
 
       yield result
       start += chunk.count
+
+  def iter_numeric_event_samples(self, channeluuid, bool include_timestamps=True, unsigned long int chunk_samples=1000000, unsigned long int start_index=0):
+    cdef bytes channel_uuid = _as_bytes(channeluuid)
+    cdef unsigned long int event_index = start_index
+    cdef unsigned long int total
+    cdef unsigned long int sample_start
+    cdef Py_ssize_t count
+    cdef Py_ssize_t item
+    cdef numeric_event_sample_chunk chunk
+    cdef cnp.ndarray y_arr
+    cdef cnp.ndarray x_arr
+    cdef cnp.float64_t[::1] y_view
+    cdef dict result
+
+    if not self.cppimc.is_numeric_event_channel(channel_uuid):
+      raise RuntimeError("channel is not a numeric event channel")
+    if chunk_samples == 0:
+      raise ValueError("chunk_samples must be greater than zero")
+    total = self.cppimc.get_channel_length(channel_uuid)
+
+    while event_index < total:
+      sample_start = 0
+      chunk = self.cppimc.read_numeric_event_sample_chunk(
+        channel_uuid, event_index, sample_start, chunk_samples
+      )
+      while True:
+        count = chunk.yvalues.size()
+        y_arr = np.empty(count, dtype=np.float64)
+        y_view = y_arr
+        for item in range(count):
+          y_view[item] = chunk.yvalues[item]
+        x_arr = np.arange(count, dtype=np.float64)
+        x_arr *= chunk.xstepwidth
+        x_arr += chunk.xstart
+        result = {
+          "event_index": chunk.event_index,
+          "sample_start": chunk.sample_start,
+          "event_sample_count": chunk.event_sample_count,
+          "xstart": chunk.xstart,
+          "xstepwidth": chunk.xstepwidth,
+          "x": x_arr,
+          "y": y_arr,
+        }
+        if include_timestamps:
+          result["timestamp"] = chunk.timestamp
+        yield result
+
+        if chunk.event_sample_count == 0:
+          break
+        if count == 0:
+          raise RuntimeError("numeric event sample iterator made no progress")
+        sample_start += count
+        if sample_start >= chunk.event_sample_count:
+          break
+        chunk = self.cppimc.read_numeric_event_sample_chunk(
+          channel_uuid, event_index, sample_start, chunk_samples
+        )
+      event_index += 1
 
   # print single channel/all channels
   def print_channel(self, channeluuid, outputfile, char delimiter, unsigned long int chunk_size=100000):
